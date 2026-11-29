@@ -1,6 +1,6 @@
 <?php
 /** 共享咨询师排班编辑器
- * @var array $slotRows 每行可含 id/weekday/start_time/end_time/slot_minutes/service_mode/store_id/service_id
+ * @var array $slotRows 每行可含 id/weekday/start_time/end_time/slot_minutes/service_mode/store_id/service_id/price_cents
  * @var array $slotServices 关联项目，每项含 id/name/price_cents/price_from/price_to
  * @var array $storeNames 门店 id => name
  */
@@ -96,6 +96,7 @@ $renderSlotRow = static function (array $slot, string $index) use (
           <?php endforeach; ?>
         </select>
       </td>
+      <td><?= $control('price', 'number', '固定价格（元）', (int)($slot['price_cents'] ?? 0) > 0 ? number_format((int)$slot['price_cents'] / 100, 2, '.', '') : '', 'min="0" max="1000000" step="0.01" inputmode="decimal" placeholder="留空按规则计价"') ?></td>
       <td><button class="btn btn-sm btn-ghost" type="button" data-slot-remove>删除</button></td>
     </tr>
     <?php
@@ -105,7 +106,7 @@ $renderSlotRow = static function (array $slot, string $index) use (
 .counselor-slot-editor, .counselor-slot-editor * { box-sizing: border-box; }
 .counselor-slot-editor { min-width: 0; }
 .counselor-slot-editor__scroll { margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
-.counselor-slot-editor__table { min-width: 1120px; margin: 0; }
+.counselor-slot-editor__table { min-width: 1240px; margin: 0; }
 .counselor-slot-editor__table th { white-space: nowrap; }
 .counselor-slot-editor__table td { vertical-align: middle; }
 .counselor-slot-editor__table th:nth-child(1) { width: 104px; }
@@ -114,7 +115,8 @@ $renderSlotRow = static function (array $slot, string $index) use (
 .counselor-slot-editor__table th:nth-child(5) { width: 154px; }
 .counselor-slot-editor__table th:nth-child(6) { width: 210px; }
 .counselor-slot-editor__table th:nth-child(7) { width: 270px; }
-.counselor-slot-editor__table th:nth-child(8) { width: 76px; }
+.counselor-slot-editor__table th:nth-child(8) { width: 132px; }
+.counselor-slot-editor__table th:nth-child(9) { width: 76px; }
 .counselor-slot-editor .slot-control { display: block; width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; background: #fff; color: var(--text); }
 .counselor-slot-editor .slot-control:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .counselor-slot-editor__actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
@@ -125,7 +127,7 @@ $renderSlotRow = static function (array $slot, string $index) use (
   <div class="table-wrap counselor-slot-editor__scroll">
     <table class="table counselor-slot-editor__table">
       <thead>
-      <tr><th>星期</th><th>开始时间</th><th>结束时间</th><th>单次分钟</th><th>咨询方式</th><th>门店</th><th>服务项目</th><th>操作</th></tr>
+      <tr><th>星期</th><th>开始时间</th><th>结束时间</th><th>单次分钟</th><th>咨询方式</th><th>门店</th><th>服务项目</th><th>固定价（元）</th><th>操作</th></tr>
       </thead>
       <tbody data-slot-rows>
       <?php foreach ($slotRows as $slotIndex => $slotRow): ?>

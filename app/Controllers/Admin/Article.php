@@ -42,6 +42,7 @@ class Article extends Base
         'seo_title' => ['SEO 标题', 'text', []],
         'seo_keywords' => ['SEO 关键词', 'text', []],
         'seo_description' => ['SEO 描述', 'textarea', ['rows' => 2]],
+        'seo_geo' => ['GEO 摘要与事实（JSON，由 AI 生成）', 'textarea', ['rows' => 5, 'hint' => '留空则不输出 GEO 摘要；可用上方 AI 工具生成后回填']],
     ];
 
     public function index(Request $req, array $p): void
@@ -181,7 +182,7 @@ class Article extends Base
     private function snapshot(int $id): void
     {
         $cur = Database::fetch(
-            'SELECT title, slug, category_id, cover, summary, content, author, tags, seo_title, seo_keywords, seo_description FROM articles WHERE id=?',
+            'SELECT title, slug, category_id, cover, summary, content, author, tags, seo_title, seo_keywords, seo_description, seo_geo FROM articles WHERE id=?',
             [$id]
         );
         if (!$cur) return;

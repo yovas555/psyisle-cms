@@ -9,6 +9,7 @@ use app\Core\Request;
 use app\Core\Uploader;
 use app\Services\CounselorProfile;
 use app\Services\BookingSlots;
+use app\Services\BookingConfiguration;
 
 class Counselor extends Base
 {
@@ -20,7 +21,11 @@ class Counselor extends Base
     protected array $searchFields = ['name', 'specialties'];
     protected string $toggleCol = 'status';
     private array $serviceIds = [];
-    private array $servicePrices = [];
+    private array $servicePriceDetails = [];
+    private array $storeIds = [];
+    private array $storeServicePrices = [];
+    private array $priceRules = [];
+    private array $calendarDays = [];
     private ?array $slotRows = null;
     private string $relationError = '';
     protected array $columns = [
@@ -64,7 +69,74 @@ class Counselor extends Base
         'seo_title' => ['SEO 标题', 'text', []],
         'seo_keywords' => ['SEO 关键词', 'text', []],
         'seo_description' => ['SEO 描述', 'textarea', ['rows' => 2]],
+        'seo_geo' => ['GEO 摘要与事实（JSON，由 AI 生成）', 'textarea', ['rows' => 5, 'hint' => '可在 AI SEO / GEO 工作台生成并保存']],
     ];
+
+    public function create(Request $req, array $p): void
+    {
+        $this->view('crud/form', $this->formViewData(null));
+    }
+
+    public function edit(Request $req, array $p): void
+    {
+        $row = Database::fetch("SELECT * FROM `{$this->table}` WHERE id=?", [(int)$p['id']]);
+        if (!$row) {
+            \app\Core\Session::flash('error', '记录不存在');
+            \app\Core\ResponseRedirect('/admin/' . $this->baseSeg);
+        }
+        $this->view('crud/form', $this->formViewData($row));
+    }
+
+    private function formViewData(?array $row): array
+    {
+        $counselorId = (int)($row['id'] ?? 0);
+        $services = $counselorId > 0
+            ? Database::fetchAll('SELECT s.id,s.name,s.price_from,s.price_to,cs.price_cents,cs.online_price_cents,cs.offline_price_cents FROM counselor_services cs JOIN services s ON s.id=cs.service_id WHERE cs.counselor_id=? AND s.status=1 ORDER BY s.sort,s.id', [$counselorId])
+            : Database::fetchAll('SELECT id,name,price_from,price_to,0 AS price_cents,0 AS online_price_cents,0 AS offline_price_cents FROM services WHERE status=1 ORDER BY sort,id');
+        $servicePrices = [];
+        foreach ($services as $service) {
+            $sid = (int)$service['id'];
+            $servicePrices[$sid] = [
+                'default' => (int)$service['price_cents'],
+                'online' => (int)$service['online_price_cents'],
+                'offline' => (int)$service['offline_price_cents'],
+            ];
+        }
+        $storeNames = [];
+        foreach (Database::fetchAll('SELECT id,name FROM stores WHERE status=1 ORDER BY sort,id') as $store) {
+            $storeNames[(int)$store['id']] = (string)$store['name'];
+        }
+        $storeIds = $counselorId > 0
+            ? array_map('intval', array_column(Database::fetchAll('SELECT store_id FROM counselor_stores WHERE counselor_id=?', [$counselorId]), 'store_id'))
+            : [];
+        $storePrices = [];
+        if ($counselorId > 0) {
+            foreach (Database::fetchAll('SELECT store_id,service_id,price_cents FROM counselor_store_services WHERE counselor_id=?', [$counselorId]) as $price) {
+                $storePrices[(int)$price['store_id']][(int)$price['service_id']] = (int)$price['price_cents'];
+            }
+        }
+        $calendar = [];
+        foreach (Database::fetchAll('SELECT * FROM booking_calendar_days ORDER BY date') as $day) {
+            $calendar[(string)$day['date']] = $day;
+        }
+        return [
+            'fields' => $this->fields,
+            'row' => $row,
+            'baseSeg' => $this->baseSeg,
+            'slotRows' => $counselorId > 0 ? Database::fetchAll('SELECT * FROM counselor_slots WHERE counselor_id=? ORDER BY weekday,start_time', [$counselorId]) : [],
+            'slotServices' => $services,
+            'storeNames' => $storeNames,
+            'pricingServices' => $services,
+            'pricingStores' => $storeNames,
+            'pricingStoreIds' => $storeIds,
+            'pricingDefaultStore' => (int)($row['store_id'] ?? 0),
+            'pricingServicePrices' => $servicePrices,
+            'pricingStorePrices' => $storePrices,
+            'pricingRules' => $counselorId > 0 ? Database::fetchAll('SELECT * FROM booking_price_rules WHERE counselor_id=? ORDER BY purpose,priority DESC,id DESC', [$counselorId]) : [],
+            'pricingCalendar' => $calendar,
+            'pricingCanManageRelations' => true,
+        ];
+    }
 
     public function store(Request $req, array $p): void
     {
@@ -138,15 +210,29 @@ class Counselor extends Base
             $validIds = array_map('intval', array_column(Database::fetchAll('SELECT id FROM services WHERE status=1'), 'id'));
             $this->serviceIds = array_values(array_intersect(array_unique($this->serviceIds), $validIds));
             if ($this->slotRows !== null) {
-                [$rows, $error] = BookingSlots::validateSlotRows($this->slotRows, (int)($id ?? 0), $this->serviceIds);
+                $pendingStores = null;
+                if ($id === null && $this->storeIds) {
+                    $marks = implode(',', array_fill(0, count($this->storeIds), '?'));
+                    $pendingStores = array_map('intval', array_column(Database::fetchAll("SELECT id FROM stores WHERE id IN ($marks) AND status=1", $this->storeIds), 'id'));
+                }
+                [$rows, $error] = BookingSlots::validateSlotRows($this->slotRows, (int)($id ?? 0), $this->serviceIds, $pendingStores);
                 if ($error !== '') {
                     \app\Core\Session::flash('error', $error . '；本次资料、项目与排班均未修改');
                     \app\Core\ResponseRedirect('/admin/counselors' . ($id ? '/' . $id . '/edit' : '/create'));
                 }
                 $this->slotRows = $rows;
             }
-            foreach ($this->servicePrices as $serviceId => $cents) {
-                if (!in_array($serviceId, $this->serviceIds, true)) unset($this->servicePrices[$serviceId]);
+            foreach ($this->servicePriceDetails as $serviceId => $prices) {
+                if (!in_array((int)$serviceId, $this->serviceIds, true)) unset($this->servicePriceDetails[$serviceId]);
+            }
+            foreach ($this->storeServicePrices as $storeId => $prices) {
+                if (!in_array((int)$storeId, $this->storeIds, true)) {
+                    unset($this->storeServicePrices[$storeId]);
+                    continue;
+                }
+                foreach ($prices as $serviceId => $price) {
+                    if (!in_array((int)$serviceId, $this->serviceIds, true)) unset($this->storeServicePrices[$storeId][$serviceId]);
+                }
             }
         }
         $uid = (int)($data['user_id'] ?? 0);
@@ -172,14 +258,12 @@ class Counselor extends Base
     protected function afterSave(array $data, int $id, string $mode): void
     {
         if ((string)($_POST['_counselor_form'] ?? '') === '1') {
-            Database::delete('counselor_services', 'counselor_id=?', [$id]);
-            foreach ($this->serviceIds as $serviceId) {
-                Database::insert('counselor_services', [
-                    'counselor_id' => $id, 'service_id' => $serviceId,
-                    'price_cents' => $this->servicePrices[$serviceId] ?? null,
-                    'created_at' => date('Y-m-d H:i:s'),
-                ]);
-            }
+            [$saved, $message] = BookingConfiguration::save(
+                $id, $this->serviceIds, $this->servicePriceDetails, $this->storeIds,
+                (int)($data['store_id'] ?? 0), $this->storeServicePrices,
+                $this->priceRules, $this->calendarDays
+            );
+            if (!$saved) throw new \RuntimeException($message . '；本次资料、项目与排班均未修改');
             if ($this->slotRows !== null) {
                 Database::delete('counselor_slots', 'counselor_id=?', [$id]);
                 foreach ($this->slotRows as $row) {
@@ -205,28 +289,54 @@ class Counselor extends Base
     protected function collect(Request $req): array
     {
         $data = parent::collect($req);
+        $data['store_id'] = (int)($data['store_id'] ?? 0);
         $this->serviceIds = [];
-        $this->servicePrices = [];
+        $this->servicePriceDetails = [];
+        $this->storeIds = [];
+        $this->storeServicePrices = [];
+        $this->priceRules = [];
+        $this->calendarDays = [];
         $this->slotRows = null;
         $this->relationError = '';
         foreach ((array)$req->post('service_ids', []) as $serviceId) {
             $serviceId = (int)$serviceId;
             if ($serviceId > 0) $this->serviceIds[] = $serviceId;
         }
+        foreach ((array)$req->post('service_price_details', []) as $serviceId => $prices) {
+            if (is_array($prices)) $this->servicePriceDetails[(int)$serviceId] = $prices;
+        }
         foreach ((array)$req->post('service_prices', []) as $serviceId => $price) {
-            $serviceId = (int)$serviceId;
-            $price = trim((string)$price);
-            if ($serviceId <= 0 || $price === '') continue;
-            if (!is_numeric($price) || (float)$price < 0 || (float)$price > 1000000) {
-                $this->relationError = '项目价格须为 0–1,000,000 之间的数字';
-                continue;
-            }
-            $cents = (int)round((float)$price * 100);
-            if ($cents > 0) $this->servicePrices[$serviceId] = $cents;
+            $this->servicePriceDetails[(int)$serviceId]['default'] = (string)$price;
+        }
+        foreach ((array)$req->post('store_ids', []) as $storeId) {
+            if ((int)$storeId > 0) $this->storeIds[] = (int)$storeId;
+        }
+        foreach ((array)$req->post('store_service_prices', []) as $storeId => $prices) {
+            if (is_array($prices)) $this->storeServicePrices[(int)$storeId] = $prices;
+        }
+        foreach ((array)$req->post('price_rules', []) as $rule) {
+            if (is_array($rule)) $this->priceRules[] = $rule;
+        }
+        foreach ((array)$req->post('calendar_days', []) as $day) {
+            if (!is_array($day)) continue;
+            $date = trim((string)($day['date'] ?? ''));
+            if ($date !== '') $this->calendarDays[$date] = $day;
         }
         if (array_key_exists('slots', $_POST)) {
-            if (is_array($_POST['slots'])) $this->slotRows = array_values($_POST['slots']);
-            else $this->relationError = '排班数据格式不正确';
+            if (is_array($_POST['slots'])) {
+                $this->slotRows = array_values($_POST['slots']);
+                foreach ($this->slotRows as &$slotRow) {
+                    if (!is_array($slotRow)) continue;
+                    if (array_key_exists('price', $slotRow)) {
+                        $price = trim((string)$slotRow['price']);
+                        if ($price !== '' && (!is_numeric($price) || (float)$price < 0 || (float)$price > 1000000)) {
+                            $this->relationError = '排班固定价须为 0–1,000,000 之间的数字';
+                        }
+                        $slotRow['price_cents'] = $price === '' ? 0 : (int)round((float)$price * 100);
+                    }
+                }
+                unset($slotRow);
+            } else $this->relationError = '排班数据格式不正确';
         } elseif (array_key_exists('slots_text', $_POST)) {
             [$this->slotRows, $this->relationError] = BookingSlots::parseSlotText((string)$_POST['slots_text']);
         }

@@ -22,7 +22,7 @@ class Home
         [$banners, $featured, $services, $news, $faqs, $voices, $about, $events] = $data;
 
         $meta = SeoService::meta(
-            (string)setting('site.name', '首页'),
+            (string)(setting('seo.title', '') ?: setting('site.name', '首页')),
             (string)setting('seo.description', ''),
             (string)setting('seo.keywords', ''),
             url('/')

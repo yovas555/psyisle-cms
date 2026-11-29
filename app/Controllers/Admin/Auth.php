@@ -171,7 +171,8 @@ class Auth
         Session::set('admin_last_active', time());
         Session::set('admin_ua', hash('sha256', (string)($_SERVER['HTTP_USER_AGENT'] ?? '')));
         $this->auditLog($u, $req->ip(), 'login.success.totp');
-        header('Location: /admin'); exit;
+        $cslBind = Database::value('SELECT id FROM counselors WHERE user_id=? AND status=1', [(int)$u['id']]);
+        header('Location: ' . ($cslBind ? '/admin/counselor-home' : '/admin')); exit;
     }
 
     /** 图形验证码（前后台共用，无需登录） */

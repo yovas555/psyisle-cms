@@ -50,15 +50,18 @@ class Booking extends Base
     }
 
     /** v2.17.0：状态变更通知统一出口——会员+咨询师双侧三通道（afterSave 与 setStatus 共用；completed 也推送） */
-    private static function notifyStatusChange(array $row, string $newStatus): void
+    private static function notifyStatusChange(array $row, string $newStatus, bool $notifyMember = true): void
     {
         if (!in_array($newStatus, ['confirmed', 'completed', 'cancelled', 'rescheduled'], true)) return;
         $statusMap = ['confirmed' => '预约已确认', 'completed' => '咨询已完成', 'cancelled' => '预约已取消', 'rescheduled' => '预约已改期'];
         $label = $statusMap[$newStatus] ?? $newStatus;
         $when = (string)($row['prefer_date'] ?? '') . ' ' . (string)($row['prefer_slot'] ?? '');
         $code = (string)($row['code'] ?? '');
-        $mid = \app\Services\MemberNotifyService::memberIdByPhone((string)($row['phone'] ?? ''));
-        if ($mid > 0) {
+        $mid = (int)($row['member_id'] ?? 0);
+        if ($mid <= 0 && (string)($row['source'] ?? '') !== 'slot') {
+            $mid = \app\Services\MemberNotifyService::memberIdByPhone((string)($row['phone'] ?? ''));
+        }
+        if ($notifyMember && $mid > 0) {
             \app\Services\MemberNotifyService::push($mid, 'booking_' . $newStatus, [
                 'title' => $label . '：' . $code,
                 'body' => $when . ' · ' . (string)($row['method'] ?? ''),
@@ -138,15 +141,22 @@ class Booking extends Base
     public function edit(Request $req, array $p): void
     {
         $b = Database::fetch(
-            'SELECT b.*, s.name svc, c.name cname FROM bookings b
+            'SELECT b.*, s.name svc, c.name cname, st.name store_name FROM bookings b
              LEFT JOIN services s ON s.id=b.service_id
              LEFT JOIN counselors c ON c.id=b.counselor_id
+             LEFT JOIN stores st ON st.id=b.slot_store_id
              WHERE b.id=?', [(int)$p['id']]
         );
         if (!$b) { Session::flash('error', '预约不存在'); \app\Core\ResponseRedirect('/admin/bookings'); }
         $this->view('booking/detail', [
             'b' => $b, 'title' => '预约详情 #' . $b['id'],
             'statusEvents' => Database::fetchAll('SELECT * FROM booking_status_events WHERE booking_id=? ORDER BY id DESC LIMIT 100', [(int)$b['id']]),
+            'counselors' => Database::fetchAll('SELECT id, name FROM counselors WHERE status=1 ORDER BY sort, id'),
+            'paymentOrders' => Database::fetchAll('SELECT * FROM wechat_pay_orders WHERE booking_id=? ORDER BY id DESC', [(int)$b['id']]),
+            'refundOrders' => Database::fetchAll('SELECT r.*, p.out_trade_no FROM wechat_refund_orders r LEFT JOIN wechat_pay_orders p ON p.id=r.pay_order_id WHERE r.booking_id=? ORDER BY r.id DESC', [(int)$b['id']]),
+            'canReschedule' => (string)$b['source'] === 'slot' && (string)$b['pay_status'] === 'paid'
+                && in_array((string)$b['status'], ['confirmed', 'rescheduled'], true)
+                && (int)Database::value('SELECT COUNT(*) FROM wechat_refund_orders WHERE booking_id=? AND status="processing"', [(int)$b['id']]) === 0,
         ]);
     }
 
@@ -159,10 +169,39 @@ class Booking extends Base
         if (!in_array($status, ['pending','confirmed','rescheduled','completed','cancelled'], true)) {
             Session::flash('error', '状态不合法'); \app\Core\ResponseRedirect('/admin/bookings/' . $id . '/edit');
         }
-        $actor = Session::get('admin_user');
-        [$ok, $message, $b, $changed] = BookingLifecycle::transition(
-            $id, $status, (int)($actor['id'] ?? 0), (string)(($actor['display_name'] ?? '') ?: ($actor['username'] ?? '管理员')), $note
-        );
+        $transitionResult = null;
+        if ($status === 'cancelled') {
+            $current = Database::fetch('SELECT source, member_id, pay_status FROM bookings WHERE id=?', [$id]);
+            if ($current && (string)$current['source'] === 'slot' && (string)$current['pay_status'] === 'unpaid') {
+                $activeOrders = Database::fetchAll('SELECT status FROM wechat_pay_orders WHERE booking_id=? AND status<>"closed"', [$id]);
+                if ($activeOrders) {
+                    foreach ($activeOrders as $order) {
+                        if ((string)$order['status'] !== 'created') {
+                            Session::flash('error', '支付订单状态异常，请先核查支付结果');
+                            \app\Core\ResponseRedirect('/admin/bookings/' . $id . '/edit');
+                        }
+                    }
+                    if (!class_exists(\plugins\wechatpay\Plugin::class)) {
+                        Session::flash('error', '支付组件未安装，暂不能取消待支付预约');
+                        \app\Core\ResponseRedirect('/admin/bookings/' . $id . '/edit');
+                    }
+                    $transitionResult = \plugins\wechatpay\Plugin::closeBookingPayment(
+                        (int)$current['member_id'],
+                        $id,
+                        $note !== '' ? $note : '管理员取消待支付预约'
+                    );
+                } else {
+                    $transitionResult = BookingLifecycle::closeUnpaid($id, $note !== '' ? $note : '管理员取消待支付预约');
+                }
+            }
+        }
+        if ($transitionResult === null) {
+            $actor = Session::get('admin_user');
+            $transitionResult = BookingLifecycle::transition(
+                $id, $status, (int)($actor['id'] ?? 0), (string)(($actor['display_name'] ?? '') ?: ($actor['username'] ?? '管理员')), $note
+            );
+        }
+        [$ok, $message, $b, $changed] = $transitionResult;
         if (!$ok) {
             Session::flash('error', $message);
             \app\Core\ResponseRedirect('/admin/bookings/' . $id . '/edit');
@@ -174,6 +213,152 @@ class Booking extends Base
         }
         Session::flash('success', $message);
         \app\Core\ResponseRedirect('/admin/bookings');
+    }
+
+    public function closeExpiredUnpaid(Request $req, array $p): void
+    {
+        Csrf::guard();
+        $id = (int)$p['id'];
+        $note = trim((string)$req->post('admin_note', '')) ?: '管理员关闭到期未支付预约';
+        $current = Database::fetch('SELECT * FROM bookings WHERE id=?', [$id]);
+        if (!$current || !BookingLifecycle::isUnpaidExpired($current)) {
+            Session::flash('error', '仅已到期的未支付预约可关闭');
+            \app\Core\ResponseRedirect('/admin/bookings');
+        }
+        $activeOrders = Database::fetchAll('SELECT status FROM wechat_pay_orders WHERE booking_id=? AND status<>"closed"', [$id]);
+        $result = [false, '', null, false];
+        foreach ($activeOrders as $order) {
+            if ((string)$order['status'] !== 'created') {
+                $result = [false, '支付订单状态异常，请先核查支付结果', $current, false];
+                break;
+            }
+        }
+        if ($result[0] || (!$result[1] && $activeOrders)) {
+            if (!class_exists(\plugins\wechatpay\Plugin::class)) {
+                $result = [false, '支付组件未安装，暂不能关闭待支付预约', $current, false];
+            } else {
+                $result = \plugins\wechatpay\Plugin::closeBookingPayment((int)$current['member_id'], $id, $note);
+            }
+        } elseif (!$result[1]) {
+            $admin = Session::get('admin_user') ?: [];
+            $result = BookingLifecycle::closeExpiredUnpaid($id, $note, (int)($admin['id'] ?? 0), (string)($admin['display_name'] ?? $admin['username'] ?? '管理员'));
+        }
+        [$ok, $message, $booking] = $result;
+        if ($ok) {
+            $admin = Session::get('admin_user') ?: [];
+            $this->audit('booking.expired_unpaid_closed', 'bookings', $id, ['note' => $note, 'actor_id' => (int)($admin['id'] ?? 0)]);
+            \app\Core\Hook::fire('booking.status_changed', ['booking_id' => $id, 'status' => 'cancelled', 'phone' => $booking['phone'] ?? '', 'name' => $booking['name'] ?? '']);
+            self::notifyStatusChange($booking, 'cancelled');
+        }
+        Session::flash($ok ? 'success' : 'error', $message);
+        \app\Core\ResponseRedirect('/admin/bookings');
+    }
+
+    public function rescheduleOptions(Request $req, array $p): void
+    {
+        $booking = Database::fetch('SELECT counselor_id, member_id FROM bookings WHERE id=?', [(int)$p['id']]);
+        if (!$booking) { $this->json(['ok' => false, 'message' => '预约不存在'], 404); }
+        $counselorId = (int)$req->get('counselor_id', (int)$booking['counselor_id']);
+        $date = trim((string)$req->get('date', ''));
+        if ($counselorId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            $this->json(['ok' => false, 'message' => '请选择咨询师和日期']);
+        }
+        $days = \app\Services\BookingSlots::days($counselorId, 1, max(0, (int)round((strtotime($date) - strtotime(date('Y-m-d'))) / 86400)), true, '', (int)$p['id']);
+        $day = null;
+        foreach ($days as $candidate) if ($candidate['ymd'] === $date) { $day = $candidate; break; }
+        $offers = [];
+        foreach (($day['slots'] ?? []) as $slot) {
+            if (empty($slot['available']) || (int)($slot['service_id'] ?? 0) <= 0) continue;
+            $serviceId = (int)$slot['service_id'];
+            $quote = \app\Services\BookingSlots::quoteSlot(
+                $counselorId,
+                $date,
+                $slot,
+                $serviceId,
+                (int)$booking['member_id'],
+                (int)$p['id']
+            );
+            if (!$quote['ok']) continue;
+            $offers[] = [
+                'key' => implode('|', [$serviceId, (int)$slot['store_id'], (string)$slot['method'], (string)$slot['label']]),
+                'label' => (string)$slot['label'] . ' · ' . (string)$slot['service_name'] . ' · ' . (string)$slot['method']
+                    . ((int)$slot['store_id'] > 0 ? ' · 门店#' . (int)$slot['store_id'] : '')
+                    . ' · ' . \app\Services\BookingPricing::formatCents((int)$quote['amount_cents'])
+                    . (!empty($quote['promo_applied']) ? '（工作日引流价）' : ''),
+            ];
+        }
+        $this->json(['ok' => true, 'offers' => $offers, 'closed_note' => $day['closed_note'] ?? null]);
+    }
+
+    public function reschedule(Request $req, array $p): void
+    {
+        Csrf::guard();
+        $key = trim((string)$req->post('offer_key', ''));
+        $parts = explode('|', $key);
+        if (count($parts) !== 4 || !preg_match('/^\d{2}:\d{2}-\d{2}:\d{2}$/', $parts[3])) {
+            Session::flash('error', '请选择有效的改期时段'); \app\Core\ResponseRedirect('/admin/bookings/' . (int)$p['id'] . '/edit');
+        }
+        $actor = Session::get('admin_user');
+        $previousBooking = Database::fetch('SELECT * FROM bookings WHERE id=?', [(int)$p['id']]);
+        [$ok, $message, $booking, $changed] = \app\Services\BookingSlots::reschedule(
+            (int)$p['id'], (int)$req->post('counselor_id', 0), trim((string)$req->post('date', '')),
+            substr($parts[3], 0, 5), (string)$parts[2], (int)$parts[0], (int)$parts[1],
+            (int)($actor['id'] ?? 0), (string)(($actor['display_name'] ?? '') ?: ($actor['username'] ?? '管理员')),
+            trim((string)$req->post('admin_note', ''))
+        );
+        if (!$ok) { Session::flash('error', $message); \app\Core\ResponseRedirect('/admin/bookings/' . (int)$p['id'] . '/edit'); }
+        if ($changed) {
+            $this->audit('booking.reschedule', 'bookings', (int)$p['id'], ['date' => $booking['prefer_date'], 'slot' => $booking['prefer_slot'], 'amount_cents' => $booking['amount_cents']]);
+            \app\Core\Hook::fire('booking.status_changed', ['booking_id' => (int)$p['id'], 'status' => 'rescheduled', 'phone' => $booking['phone'] ?? '', 'name' => $booking['name'] ?? '']);
+            self::notifyStatusChange($booking, 'rescheduled');
+            if ($previousBooking && (int)$previousBooking['counselor_id'] !== (int)$booking['counselor_id']) {
+                self::notifyStatusChange($previousBooking, 'cancelled', false);
+            }
+        }
+        Session::flash('success', $message);
+        \app\Core\ResponseRedirect('/admin/bookings/' . (int)$p['id'] . '/edit');
+    }
+
+    private function json(array $data, int $status = 200): void
+    {
+        http_response_code($status);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    public function refund(Request $req, array $p): void
+    {
+        Csrf::guard();
+        $bookingId = (int)$p['id'];
+        $orderId = (int)$req->post('order_id', 0);
+        $amount = trim((string)$req->post('refund_cents', ''));
+        $reason = trim((string)$req->post('reason', ''));
+        if ($orderId <= 0 || !preg_match('/^\d+$/', $amount) || (int)$amount <= 0) {
+            Session::flash('error', '请选择支付订单并填写正确的退款金额');
+            \app\Core\ResponseRedirect('/admin/bookings/' . $bookingId . '/edit');
+        }
+        $order = Database::fetch('SELECT id FROM wechat_pay_orders WHERE id=? AND booking_id=?', [$orderId, $bookingId]);
+        if (!$order) {
+            Session::flash('error', '支付订单不属于该预约');
+            \app\Core\ResponseRedirect('/admin/bookings/' . $bookingId . '/edit');
+        }
+        if (!class_exists(\plugins\wechatpay\Plugin::class)) {
+            Session::flash('error', '支付组件未安装，暂不能退款');
+            \app\Core\ResponseRedirect('/admin/bookings/' . $bookingId . '/edit');
+        }
+        $actor = Session::get('admin_user');
+        [$ok, $message] = \plugins\wechatpay\Plugin::refundBooking(
+            $orderId,
+            (int)$amount,
+            (int)($actor['id'] ?? 0),
+            $reason !== '' ? $reason : '管理员操作退款'
+        );
+        $this->audit('booking.refund', 'bookings', $bookingId, [
+            'order_id' => $orderId, 'refund_cents' => (int)$amount, 'ok' => $ok,
+        ]);
+        Session::flash($ok ? 'success' : 'error', $message);
+        \app\Core\ResponseRedirect('/admin/bookings/' . $bookingId . '/edit');
     }
 
     public function export(Request $req, array $p): void
@@ -228,6 +413,10 @@ class Booking extends Base
                 '个案会次' => 'SELECT id FROM case_sessions WHERE booking_id=? LIMIT 1',
                 '个案随访' => 'SELECT id FROM case_followups WHERE booking_id=? LIMIT 1',
                 '套餐流水' => 'SELECT id FROM package_ledger WHERE booking_id=? LIMIT 1',
+                '支付订单' => 'SELECT id FROM wechat_pay_orders WHERE booking_id=? LIMIT 1',
+                '退款记录' => 'SELECT id FROM wechat_refund_orders WHERE booking_id=? LIMIT 1',
+                '每周优惠账本' => 'SELECT id FROM member_weekly_promos WHERE booking_id=? LIMIT 1',
+                '支付通知台账' => 'SELECT id FROM booking_paid_notifications WHERE booking_id=? LIMIT 1',
             ];
             foreach ($references as $label => $sql) {
                 if (Database::value($sql, [$id]) !== null) {

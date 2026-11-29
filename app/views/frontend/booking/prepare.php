@@ -56,6 +56,7 @@
       <p class="text-links">
         <a href="<?= url('/p/privacy') ?>" target="_blank" rel="noopener">隐私政策</a>
         <a href="<?= url('/p/consent') ?>" target="_blank" rel="noopener">咨询知情同意书</a>
+        <a href="<?= url('/p/agreement') ?>" target="_blank" rel="noopener">咨询服务协议</a>
         <a href="<?= url('/p/crisis') ?>" target="_blank" rel="noopener">危机支持资源</a>
       </p>
     </section>

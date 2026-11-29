@@ -27,7 +27,7 @@ class Mailer
         $this->user = (string)($cfg['user'] ?? '');
         $this->pass = (string)($cfg['pass'] ?? '');
         $this->from = (string)($cfg['from'] ?? $this->user);
-        $this->fromName = (string)($cfg['from_name'] ?? '一二三CMS');
+        $this->fromName = (string)($cfg['from_name'] ?? CMS_SHORT);
         $this->encryption = (string)($cfg['encryption'] ?? 'ssl');
     }
 
@@ -41,7 +41,7 @@ class Mailer
             'user' => $clean(setting('mail.user')),
             'pass' => $clean(setting('mail.pass')),
             'from' => $clean(setting('mail.from') ?: setting('mail.user')),
-            'from_name' => $clean(setting('mail.from_name') ?: '一二三CMS'),
+            'from_name' => $clean(setting('mail.from_name') ?: CMS_SHORT),
             'encryption' => $clean(setting('mail.encryption') ?: 'ssl'),
         ];
     }

@@ -149,7 +149,9 @@ $renderSide = function (string $domain) use ($navDef, $pluginIn, $pluginMenus, $
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title><?= e($title) ?> - 一二三后台</title>
+<title><?= e($title) ?> - <?= CMS_SHORT ?> 后台</title>
+<link rel="icon" type="image/svg+xml" href="/assets/img/psyisle-mark.svg">
+<link rel="alternate icon" type="image/png" href="/assets/img/favicon.png">
 <link rel="stylesheet" href="<?= asset('css/admin.css') ?>">
 </head>
 <body class="admin">
@@ -176,7 +178,7 @@ if ($isCounselorWs):
     ];
 ?>
 <header class="mainnav">
-  <a class="mainnav-brand" href="/admin/counselor-home"><span class="brand-mark">123</span><span class="txt">咨询师工作台</span></a>
+  <a class="mainnav-brand" href="/admin/counselor-home"><img class="brand-logo" src="/assets/img/psyisle-mark.svg" alt="PsyIsle"><span class="txt">咨询师工作台</span></a>
   <nav class="mainnav-tabs">
     <?php foreach ($cwItems as [$label, $path]): ?>
     <a class="mainnav-tab<?= $cwActive($path) ? ' active' : '' ?>" href="<?= e($path) ?>"><?= e($label) ?></a>
@@ -228,7 +230,7 @@ if ($isCounselorWs):
 </html>
 <?php return; endif; ?>
 <header class="mainnav">
-  <a class="mainnav-brand" href="/admin"><span class="brand-mark">123</span><span class="txt">一二三后台</span></a>
+  <a class="mainnav-brand" href="/admin"><img class="brand-logo" src="/assets/img/psyisle-mark.svg" alt="PsyIsle"><span class="txt"><?= CMS_SHORT ?> 后台</span></a>
   <nav class="mainnav-tabs">
     <?php foreach ($navDef as $key => $d): ?>
     <a class="mainnav-tab<?= $currentDomain === $key ? ' active' : '' ?>" href="<?= e($d['items'][0]['path'] ?? '/admin') ?>"><?= e($d['label']) ?></a>

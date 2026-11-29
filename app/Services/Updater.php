@@ -155,6 +155,8 @@ class Updater
     public static function updatePlugin(string $slug): array
     {
         if (!preg_match('/^[a-z0-9\-]{1,60}$/', $slug)) return [false, '插件 slug 非法'];
+        $permissionError = self::pluginUpdatePermissionError($slug);
+        if ($permissionError !== '') return [false, $permissionError];
         $distUrl = rtrim((string)setting('update.distribute_url', ''), '/');
         if ($distUrl === '') return [false, '未配置升级分发主站地址'];
         $lic = LicenseService::current();
@@ -608,6 +610,38 @@ class Updater
                 throw new \RuntimeException('目标父路径不是目录：' . $current);
             }
         }
+    }
+
+    private static function pluginUpdatePermissionError(string $slug): string
+    {
+        $plugins = ROOT . '/plugins';
+        $target = $plugins . '/' . $slug;
+        $backups = STORAGE . '/backups';
+        clearstatcache(true, $plugins);
+        clearstatcache(true, $target);
+        clearstatcache(true, $backups);
+        if (is_link($plugins) || !is_dir($plugins)) return self::pluginPermissionMessage($plugins, '插件目录不存在或不是正常目录');
+        if (is_link($target) || (file_exists($target) && !is_dir($target))) return self::pluginPermissionMessage($target, '插件目标不是正常目录');
+        $paths = [$plugins, $backups];
+        if (file_exists($target)) $paths[] = $target;
+        foreach ($paths as $path) {
+            if ($path === $backups && !file_exists($path)) {
+                if (!is_writable(STORAGE)) return self::pluginPermissionMessage($backups, '备份目录不存在且 storage 不可写');
+                continue;
+            }
+            if (!is_writable($path)) return self::pluginPermissionMessage($path, 'Web 进程无法写入');
+        }
+        return '';
+    }
+
+    private static function pluginPermissionMessage(string $path, string $reason): string
+    {
+        $owner = @fileowner($path);
+        $group = @filegroup($path);
+        $mode = @fileperms($path);
+        $detail = sprintf('UID:GID=%s:%s，权限=%s', $owner === false ? '未知' : (string)$owner, $group === false ? '未知' : (string)$group, $mode === false ? '未知' : decoct($mode & 0777));
+        return '插件升级权限预检失败：' . $path . '（' . $reason . '；' . $detail . '）。'
+            . '请以 Web 进程用户修正属主与权限，例如：chown -R <Web用户>:<Web组> ' . escapeshellarg($path);
     }
 
     private static function assertDirectoryPath(string $path): void

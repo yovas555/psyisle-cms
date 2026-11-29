@@ -1,5 +1,5 @@
 <?php
-/** 全局助手函数（一二三 PsyIsle CMS） */
+/** 全局助手函数（PsyIsle CMS） */
 declare(strict_types=1);
 
 
@@ -25,9 +25,16 @@ if (!function_exists('config')) {
 
 if (!function_exists('setting')) {
     /** settings 表读取（点号：group.key），支持缓存 */
-    function setting(string $key, $default = null) {
+    function &setting_cache(): array {
         static $cache = null;
-        if ($cache === null) {
+        if ($cache === null) $cache = [];
+        return $cache;
+    }
+
+    function setting(string $key, $default = null) {
+        static $loaded = false;
+        $cache =& setting_cache();
+        if (!$loaded) {
             try {
                 $cache = \app\Core\Cache::remember('settings_all', 60, function () {
                     return \app\Core\Model::loadSettings();
@@ -35,6 +42,7 @@ if (!function_exists('setting')) {
             } catch (\Throwable $t) {
                 $cache = []; // 未安装/DB 不可用时静默
             }
+            $loaded = true;
         }
         return $cache[$key] ?? $default;
     }
@@ -43,6 +51,8 @@ if (!function_exists('setting')) {
 if (!function_exists('setting_save')) {
     function setting_save(string $key, $value, string $group = 'general'): void {
         \app\Core\Model::saveSetting($key, $value, $group);
+        $cache =& setting_cache();
+        $cache[$key] = $value;
         \app\Core\Cache::forget('settings_all');
     }
 }

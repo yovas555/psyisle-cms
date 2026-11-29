@@ -11,7 +11,7 @@ class SeoService
     /** 页面 meta 包（title/keywords/description/canonical） */
     public static function meta(string $title, string $desc = '', string $keywords = '', ?string $canonical = null, array $og = []): array
     {
-        $site = (string)setting('site.name', '一二三');
+        $site = (string)setting('site.name', CMS_SHORT);
         $fullTitle = $title === $site ? $site : $title . ' - ' . $site;
         return [
             'title' => $fullTitle,
@@ -52,30 +52,41 @@ class SeoService
     /** Article JSON-LD */
     public static function articleSchema(array $a): array
     {
-        return [
+        return array_filter([
             '@context' => 'https://schema.org',
             '@type' => 'Article',
             'headline' => $a['title'],
-            'description' => (string)($a['summary'] ?? ''),
+            'description' => (string)($a['seo_description'] ?: $a['summary']),
+            'abstract' => self::geoData($a['seo_geo'] ?? '')['summary'],
             'datePublished' => date('c', strtotime((string)$a['published_at'])),
             'dateModified' => date('c', strtotime((string)($a['updated_at'] ?: $a['published_at']))),
             'author' => ['@type' => 'Person', 'name' => (string)($a['author'] ?: setting('site.name'))],
             'publisher' => ['@type' => 'Organization', 'name' => (string)setting('site.name')],
             'mainEntityOfPage' => url('/news/' . $a['slug']),
+        ], fn($v) => $v !== null && $v !== '');
+    }
+
+    private static function geoData($value): array
+    {
+        $data = json_decode((string)$value, true);
+        return [
+            'summary' => trim((string)($data['summary'] ?? '')),
+            'facts' => is_array($data['facts'] ?? null) ? array_values(array_filter($data['facts'], 'is_string')) : [],
         ];
     }
 
     /** Person（咨询师）JSON-LD */
     public static function counselorSchema(array $c): array
     {
-        $p = [
+        $geo = self::geoData($c['seo_geo'] ?? '');
+        $p = array_filter([
             '@context' => 'https://schema.org',
             '@type' => 'Person',
             'name' => $c['name'],
             'jobTitle' => (string)$c['title'],
             'url' => url('/counselors/' . $c['slug']),
-            'description' => str_take((string)$c['introduction'], 200, ''),
-        ];
+            'description' => $geo['summary'] ?: str_take((string)$c['introduction'], 200, ''),
+        ], fn($v) => $v !== null && $v !== '');
         if ($c['avatar']) { $p['image'] = url($c['avatar']); }
         $spec = (string)$c['specialties'];
         if ($spec) { $p['knowsAbout'] = preg_split('/[、,，\s]+/u', $spec); }
@@ -99,6 +110,7 @@ class SeoService
     /** v2.18：Service + Offer JSON-LD（服务详情页——GEO 结构化补全） */
     public static function serviceSchema(array $s): array
     {
+        $geo = self::geoData($s['seo_geo'] ?? '');
         $offers = [];
         $from = (float)($s['price_from'] ?? 0);
         $to = (float)($s['price_to'] ?? 0);
@@ -117,6 +129,7 @@ class SeoService
             '@type' => 'Service',
             'name' => (string)$s['name'],
             'description' => str_take((string)($s['summary'] ?? ''), 200, ''),
+            'abstract' => $geo['summary'],
             'url' => url('/services/' . $s['slug']),
             'serviceType' => '心理咨询',
             'provider' => ['@type' => 'Organization', 'name' => setting('site.name', '')],
@@ -196,9 +209,18 @@ class SeoService
         $lines = [];
         $lines[] = '# ' . setting('site.name', '');
         $lines[] = '';
-        $lines[] = '> ' . setting('seo.description', '');
+        $lines[] = '> ' . (setting('seo.geo_summary', '') ?: setting('seo.description', ''));
         $lines[] = '';
         $lines[] = '本站为心理咨询机构官方网站。提供心理咨询预约、心理科普文章、咨询师团队介绍与常见问题解答。';
+        $facts = json_decode((string)setting('seo.geo_facts', ''), true);
+        if (is_array($facts) && $facts) {
+            $lines[] = '';
+            $lines[] = '## 机构事实';
+            foreach (array_slice($facts, 0, 8) as $fact) {
+                $fact = trim(preg_replace('/\s+/u', ' ', strip_tags((string)$fact)));
+                if ($fact !== '') $lines[] = '- ' . $fact;
+            }
+        }
         $lines[] = '';
         $lines[] = '## 核心页面';
         $lines[] = '- [首页](' . url('/') . '): 机构总览';
@@ -217,21 +239,23 @@ class SeoService
         $lines[] = '## 重要提示';
         $lines[] = '- 心理咨询不等于医疗诊断，若有强烈困扰请通过预约咨询获得专业支持。';
         // 服务与咨询师结构化清单（GEO：供 AI 直接引用）
-        $svcs = Database::fetchAll("SELECT name, slug, summary, price_from, price_to FROM services WHERE status=1 ORDER BY sort LIMIT 20");
+        $svcs = Database::fetchAll("SELECT name, slug, summary, seo_geo, price_from, price_to FROM services WHERE status=1 ORDER BY sort LIMIT 20");
         if ($svcs) {
             $lines[] = '';
             $lines[] = '## 咨询服务';
             foreach ($svcs as $sv) {
                 $price = ((float)$sv['price_from'] > 0) ? '（¥' . (int)round((float)$sv['price_from']) . '起）' : '';
-                $lines[] = '- [' . $sv['name'] . '](' . url('/services/' . $sv['slug']) . '): ' . str_take((string)$sv['summary'], 60, '') . $price;
+                $summary = self::geoData($sv['seo_geo'] ?? '')['summary'] ?: (string)$sv['summary'];
+                $lines[] = '- [' . $sv['name'] . '](' . url('/services/' . $sv['slug']) . '): ' . str_take($summary, 160, '') . $price;
             }
         }
-        $csls = Database::fetchAll("SELECT name, slug, title, specialties FROM counselors WHERE status=1 ORDER BY sort LIMIT 20");
+        $csls = Database::fetchAll("SELECT name, slug, title, specialties, seo_geo FROM counselors WHERE status=1 ORDER BY sort LIMIT 20");
         if ($csls) {
             $lines[] = '';
             $lines[] = '## 咨询师';
             foreach ($csls as $cs) {
-                $lines[] = '- [' . $cs['name'] . ($cs['title'] ? '（' . $cs['title'] . '）' : '') . '](' . url('/counselors/' . $cs['slug']) . '): ' . str_take((string)$cs['specialties'], 60, '');
+                $summary = self::geoData($cs['seo_geo'] ?? '')['summary'] ?: (string)$cs['specialties'];
+                $lines[] = '- [' . $cs['name'] . ($cs['title'] ? '（' . $cs['title'] . '）' : '') . '](' . url('/counselors/' . $cs['slug']) . '): ' . str_take($summary, 160, '');
             }
         }
         // 预约规则（AI 可直接转述）
@@ -242,12 +266,13 @@ class SeoService
         $lead = (int)setting('sched.lead_hours', '2');
         $lines[] = '- 可约时段提前 ' . $lead . ' 小时截止预约；机构工作时间 ' . (setting('contact.hours', '') ?: '以联系页为准');
         // 精选文章
-        $arts = Database::fetchAll("SELECT title, slug, summary FROM articles WHERE status='published' AND deleted_at IS NULL AND is_top=1 ORDER BY published_at DESC LIMIT 10");
+        $arts = Database::fetchAll("SELECT title, slug, summary, seo_geo FROM articles WHERE status='published' AND deleted_at IS NULL AND is_top=1 ORDER BY published_at DESC LIMIT 10");
         if ($arts) {
             $lines[] = '';
             $lines[] = '## 重点文章';
             foreach ($arts as $a) {
-                $lines[] = '- [' . $a['title'] . '](' . url('/news/' . $a['slug']) . '): ' . str_take((string)$a['summary'], 80, '');
+                $summary = self::geoData($a['seo_geo'] ?? '')['summary'] ?: (string)$a['summary'];
+                $lines[] = '- [' . $a['title'] . '](' . url('/news/' . $a['slug']) . '): ' . str_take($summary, 180, '');
             }
         }
         // v2.18：AI Agent 接入指引（公开 API / MCP）

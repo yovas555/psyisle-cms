@@ -1,4 +1,4 @@
-/* 一二三心理咨询网站系统 前台交互 */
+/* PsyIsle 心理咨询网站系统 前台交互 */
 (function () {
   'use strict';
 
@@ -53,6 +53,8 @@
 
   // 咨询师服务方式：前台过滤，提交时仍由服务端复核
   var bookingForm = document.querySelector('form[action$="/booking"]');
+  var bookingModeInput = bookingForm && bookingForm.querySelector('input[name="booking_mode"]');
+  if (bookingModeInput && bookingModeInput.value === 'slot') bookingForm = null;
   if (bookingForm) {
     var counselorSel = bookingForm.querySelector('select[name=counselor_id]');
     var serviceSel = document.getElementById('serviceSel');
@@ -163,10 +165,11 @@
       slotHint.textContent = '点击具体项目时段进入锁定预约；价格对应该项目，已约满时段不会显示。';
       availableSlots.forEach(function (s) {
         var ownServiceId = s.service_id == null ? 0 : s.service_id;
-        var serviceName = s.service_name || (Number(ownServiceId) > 0 ? '咨询项目' : '项目待定');
+        var serviceName = s.service_name || (Number(ownServiceId) > 0 ? '咨询项目' : '通用咨询');
         var chipText = s.label + ' · ' + serviceName + ' · ' + slotPriceText(s);
         var href = slotData.confirm_url + '?counselor=' + encodeURIComponent(cid) + '&date=' + encodeURIComponent(date) + '&start=' + encodeURIComponent(s.start);
-        href += '&service=' + encodeURIComponent(String(ownServiceId)) + '&method=' + encodeURIComponent(method);
+        href += '&service=' + encodeURIComponent(String(ownServiceId)) + '&method=' + encodeURIComponent(method)
+            + '&store=' + encodeURIComponent(String(s.store_id || 0));
         var a = document.createElement('a');
         a.className = 'chip chip-link';
         a.href = href;

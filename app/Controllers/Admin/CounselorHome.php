@@ -13,6 +13,7 @@ use app\Services\CounselorScope;
 use app\Services\CounselorProfileReview;
 use app\Services\CounselorWorkspace;
 use app\Services\BookingSlots;
+use app\Services\BookingConfiguration;
 use app\Services\PostSessionService;
 
 /**
@@ -319,7 +320,23 @@ class CounselorHome extends Base
                     Session::flash('error', ($parseError ?? '排班数据格式不正确') . '；原排班未修改');
                     \app\Core\ResponseRedirect('/admin/counselor-home/schedule');
                 }
-                [$rows, $error] = BookingSlots::validateSlotRows($rawSlots, $cid);
+                foreach ((array)$rawSlots as &$rawSlot) {
+                    if (!is_array($rawSlot) || !array_key_exists('price', $rawSlot)) continue;
+                    $price = trim((string)$rawSlot['price']);
+                    if ($price !== '' && (!is_numeric($price) || (float)$price < 0 || (float)$price > 1000000)) {
+                        $parseError = '排班固定价须为 0–1,000,000 之间的数字';
+                    }
+                    $rawSlot['price_cents'] = $price === '' ? 0 : (int)round((float)$price * 100);
+                }
+                unset($rawSlot);
+                if (!empty($parseError)) {
+                    Session::flash('error', $parseError . '；原排班未修改');
+                    \app\Core\ResponseRedirect('/admin/counselor-home/schedule');
+                }
+                $storeIds = array_map('intval', array_column(Database::fetchAll(
+                    'SELECT cs.store_id FROM counselor_stores cs JOIN stores s ON s.id=cs.store_id WHERE cs.counselor_id=? AND s.status=1', [$cid]
+                ), 'store_id'));
+                [$rows, $error] = BookingSlots::validateSlotRows($rawSlots, $cid, null, $storeIds);
                 if ($error !== '') {
                     Session::flash('error', $error . '；原排班未修改');
                 } else {
@@ -398,80 +415,31 @@ class CounselorHome extends Base
                 Session::flash('success', '请假记录已删除');
                 \app\Core\ResponseRedirect('/admin/counselor-home/schedule');
             }
-            if ($act === 'fee') {
-                $offeredIds = array_map('intval', array_column(Database::fetchAll(
-                    'SELECT cs.service_id FROM counselor_services cs JOIN services s ON s.id=cs.service_id WHERE cs.counselor_id=? AND s.status=1',
-                    [$cid]
-                ), 'service_id'));
-                $offeredMap = array_fill_keys($offeredIds, true);
-                $rawOverrides = (array)$req->post('fee_overrides', []);
-                if (!$rawOverrides) {
-                    foreach ($_POST as $key => $value) {
-                        if (!preg_match('/^fee_([1-7])_(\d{2}:\d{2})$/', (string)$key, $m)) continue;
-                        $rawOverrides[] = ['weekday' => $m[1], 'slot' => $m[2], 'service_id' => 0, 'price' => $value];
-                    }
+            if ($act === 'pricing') {
+                $serviceRows = Database::fetchAll(
+                    'SELECT service_id,price_cents,online_price_cents,offline_price_cents FROM counselor_services WHERE counselor_id=?', [$cid]
+                );
+                $serviceIds = array_map('intval', array_column($serviceRows, 'service_id'));
+                $servicePrices = [];
+                $postedPrices = (array)$req->post('service_price_details', []);
+                foreach ($serviceRows as $service) {
+                    $sid = (int)$service['service_id'];
+                    $prices = $postedPrices[$sid] ?? [];
+                    $servicePrices[$sid] = [
+                        'default' => (string)($prices['default'] ?? ''),
+                        'online' => (string)($prices['online'] ?? ''),
+                        'offline' => (string)($prices['offline'] ?? ''),
+                    ];
                 }
-                $feeArr = [];
-                $feeMap = [];
-                $error = '';
-                foreach ($rawOverrides as $override) {
-                    if (!is_array($override)) { $error = '分时定价格式不正确'; break; }
-                    $weekday = (int)($override['weekday'] ?? 0);
-                    $slot = (string)($override['slot'] ?? '');
-                    $serviceId = (int)($override['service_id'] ?? 0);
-                    $price = trim((string)($override['price'] ?? ''));
-                    if ($weekday < 1 || $weekday > 7 || !preg_match('/^\d{2}:\d{2}$/', $slot)
-                        || ($serviceId > 0 && !isset($offeredMap[$serviceId]))) {
-                        $error = '分时定价的时段或项目无效';
-                        break;
-                    }
-                    if ($price === '') continue;
-                    if (!is_numeric($price) || (float)$price < 0 || (float)$price > 1000000) {
-                        $error = '分时价格须为 0–1,000,000 之间的数字';
-                        break;
-                    }
-                    $cents = (int)round((float)$price * 100);
-                    if ($cents <= 0) continue;
-                    $key = $weekday . '|' . $slot . '|' . $serviceId;
-                    $feeMap[$key] = ['weekday' => $weekday, 'slot' => $slot, 'service_id' => $serviceId, 'price_cents' => $cents];
-                }
-                $prices = [];
-                foreach ((array)$req->post('service_prices', []) as $serviceId => $price) {
-                    $serviceId = (int)$serviceId;
-                    if (!isset($offeredMap[$serviceId])) continue;
-                    $price = trim((string)$price);
-                    if ($price === '') { $prices[$serviceId] = null; continue; }
-                    if (!is_numeric($price) || (float)$price < 0 || (float)$price > 1000000) {
-                        $error = '项目价格须为 0–1,000,000 之间的数字';
-                        break;
-                    }
-                    $cents = (int)round((float)$price * 100);
-                    $prices[$serviceId] = $cents > 0 ? $cents : null;
-                }
-                if ($error !== '') {
-                    Session::flash('error', $error . '；原价格未修改');
-                } else {
-                    $existing = json_decode((string)Database::value('SELECT fee_override FROM counselors WHERE id=?', [$cid]), true);
-                    $managedKeys = [];
-                    foreach ($rawOverrides as $override) {
-                        if (!is_array($override)) continue;
-                        $managedKeys[(int)($override['weekday'] ?? 0) . '|' . (string)($override['slot'] ?? '') . '|' . (int)($override['service_id'] ?? 0)] = true;
-                    }
-                    if (is_array($existing)) {
-                        foreach ($existing as $row) {
-                            $key = (int)($row['weekday'] ?? 0) . '|' . (string)($row['slot'] ?? '') . '|' . (int)($row['service_id'] ?? 0);
-                            if (!isset($managedKeys[$key])) $feeMap[$key] = $row;
-                        }
-                    }
-                    $feeArr = array_values($feeMap);
-                    Database::transaction(static function () use ($cid, $feeArr, $prices): void {
-                        Database::run('UPDATE counselors SET fee_override=? WHERE id=?', [json_encode($feeArr, JSON_UNESCAPED_UNICODE), $cid]);
-                        foreach ($prices as $serviceId => $cents) {
-                            Database::run('UPDATE counselor_services SET price_cents=? WHERE counselor_id=? AND service_id=?', [$cents, $cid, $serviceId]);
-                        }
-                    });
-                    Session::flash('success', '项目价格与分时定价已保存');
-                }
+                $storeRows = Database::fetchAll('SELECT store_id,is_default FROM counselor_stores WHERE counselor_id=?', [$cid]);
+                $storeIds = array_map('intval', array_column($storeRows, 'store_id'));
+                $defaultStoreId = (int)Database::value('SELECT store_id FROM counselors WHERE id=?', [$cid]);
+                [$ok, $message] = BookingConfiguration::save(
+                    $cid, $serviceIds, $servicePrices, $storeIds, $defaultStoreId,
+                    (array)$req->post('store_service_prices', []),
+                    (array)$req->post('price_rules', []), []
+                );
+                Session::flash($ok ? 'success' : 'error', $message);
                 \app\Core\ResponseRedirect('/admin/counselor-home/schedule');
             }
             if ($act === 'leave') {
@@ -488,22 +456,45 @@ class CounselorHome extends Base
             $mode = (string)($s['service_mode'] ?? 'all');
             $storeId = $mode === 'online' ? 0 : (int)($s['store_id'] ?? 0);
             $lines[] = $s['weekday'] . '|' . substr((string)$s['start_time'], 0, 5) . '|' . substr((string)$s['end_time'], 0, 5)
-                . '|' . (int)$s['slot_minutes'] . '|' . $mode . '|' . $storeId;
+                . '|' . (int)$s['slot_minutes'] . '|' . $mode . '|' . $storeId . '|' . (int)$s['service_id']
+                . '|' . ((int)($s['price_cents'] ?? 0) > 0 ? number_format((int)$s['price_cents'] / 100, 2, '.', '') : '');
         }
         $overrides = Database::fetchAll('SELECT * FROM schedule_overrides WHERE counselor_id=? ORDER BY date DESC LIMIT 30', [$cid]);
         $leaveRanges = Database::fetchAll('SELECT * FROM counselor_leaves WHERE counselor_id=? AND end_date>=? ORDER BY start_date DESC LIMIT 30', [$cid, date('Y-m-d')]);
         $storeNames = [];
         try {
-            foreach (Database::fetchAll('SELECT id, name FROM stores') as $storeRow) $storeNames[(int)$storeRow['id']] = (string)$storeRow['name'];
+            foreach (Database::fetchAll('SELECT s.id, s.name FROM stores s JOIN counselor_stores cs ON cs.store_id=s.id WHERE cs.counselor_id=? AND s.status=1 ORDER BY s.sort, s.id', [$cid]) as $storeRow) $storeNames[(int)$storeRow['id']] = (string)$storeRow['name'];
         } catch (\Throwable $t) {
             $storeNames = [];
         }
         $onLeave = (int)$me['on_leave'];
         $leaveNote = (string)$me['leave_note'];
-        $feeArr = json_decode((string)$me['fee_override'], true) ?: [];
-        $this->view('counselor-home/schedule', ['slotsText' => implode("\n", $lines), 'overrides' => $overrides,
+        $pricingServices = Database::fetchAll(
+            'SELECT s.id,s.name,s.price_from,s.price_to,cs.price_cents,cs.online_price_cents,cs.offline_price_cents FROM counselor_services cs JOIN services s ON s.id=cs.service_id WHERE cs.counselor_id=? AND s.status=1 ORDER BY s.sort,s.id', [$cid]
+        );
+        $pricingServicePrices = [];
+        foreach ($pricingServices as $service) {
+            $sid = (int)$service['id'];
+            $pricingServicePrices[$sid] = [
+                'default' => (int)$service['price_cents'],
+                'online' => (int)$service['online_price_cents'],
+                'offline' => (int)$service['offline_price_cents'],
+            ];
+        }
+        $pricingStorePrices = [];
+        foreach (Database::fetchAll('SELECT store_id,service_id,price_cents FROM counselor_store_services WHERE counselor_id=?', [$cid]) as $price) {
+            $pricingStorePrices[(int)$price['store_id']][(int)$price['service_id']] = (int)$price['price_cents'];
+        }
+        $this->view('counselor-home/schedule', [
+            'slotsText' => implode("\n", $lines), 'overrides' => $overrides,
             'leaveRanges' => $leaveRanges, 'storeNames' => $storeNames,
-            'me' => $me, 'onLeave' => $onLeave, 'leaveNote' => $leaveNote, 'feeArr' => $feeArr]);
+            'me' => $me, 'onLeave' => $onLeave, 'leaveNote' => $leaveNote,
+            'pricingServices' => $pricingServices, 'pricingStores' => $storeNames,
+            'pricingStoreIds' => array_keys($storeNames), 'pricingDefaultStore' => (int)$me['store_id'],
+            'pricingServicePrices' => $pricingServicePrices, 'pricingStorePrices' => $pricingStorePrices,
+            'pricingRules' => Database::fetchAll('SELECT * FROM booking_price_rules WHERE counselor_id=? ORDER BY purpose,priority DESC,id DESC', [$cid]),
+            'pricingCalendar' => [], 'pricingCanManageRelations' => false,
+        ]);
     }
 
     // ==================== 咨询小结与作业 ====================

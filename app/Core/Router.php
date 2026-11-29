@@ -15,12 +15,18 @@ class Router
     private function add(string $method, string $path, string $action): void
     {
         // {slug} 或 {slug:\w+} → 命名捕获组
-        $regex = preg_replace_callback('/\{(\w+)(?::([^}]+))?\}/', function ($m) {
+        // 参数正则里允许一层花括号量词（{7}、{8,40}）：旧写法 [^}]+ 会在第一个 } 处截断，
+        // 把 (?P<code>S\d{7} 拼成括号不闭合的表达式，preg_match 恒假 → 整条路由静默失效
+        $regex = preg_replace_callback('/\{(\w+)(?::((?:[^{}]|\{[^{}]*\})+))?\}/', function ($m) {
             $name = $m[1];
             $pattern = $m[2] ?? '[^/]+';
             return '(?P<' . $name . '>' . $pattern . ')';
         }, rtrim($path, '/'));
         $regex = $regex === '' ? '/' : $regex;
+        if (@preg_match('#^' . $regex . '$#u', '/') === false) {
+            Logger::error('ROUTE', '路由表达式非法，已跳过: ' . $path);
+            return;
+        }
         $this->routes[$method][$regex] = $action;
     }
 

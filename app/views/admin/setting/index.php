@@ -67,12 +67,12 @@
         </label>
         <?php $canHideBrand = \app\Services\LicenseService::feature('remove_brand'); ?>
         <label class="field switch-field">
-          <span class="label">页脚显示「Powered by 123xl-cms」标识</span>
+          <span class="label">页脚显示「Powered by <?= CMS_SHORT ?>」标识</span>
           <label class="switch"><input type="checkbox" name="site.powered_by" value="1" <?= setting('site.powered_by', '1') === '1' ? 'checked' : '' ?> <?= $canHideBrand ? '' : 'disabled' ?>><i></i></label>
           <?php if ($canHideBrand): ?>
-          <span class="hint">当前授权可关闭版权标识（关闭后页脚只显示 © 年份与站点名称）</span>
+          <span class="hint">当前授权可整行关闭标识（标识中的系统名称不可修改，关闭后页脚只显示 © 年份与站点名称）</span>
           <?php else: ?>
-          <span class="hint">当前授权版本需保留标识（专业版可关闭）</span>
+          <span class="hint">当前授权版本需保留标识，且系统名称不可修改（永久授权版可整行关闭）</span>
           <?php endif; ?>
         </label>
         <label class="field switch-field"><span class="label">页脚危机提示条（行业规范建议保留）</span>
@@ -154,7 +154,7 @@
         </label>
         <label class="field"><span class="label">SMTP 用户名</span><input type="text" name="mail.user" value="<?= $v('mail.user') ?>" placeholder="发件邮箱"></label>
         <label class="field"><span class="label">SMTP 密码 / 授权码</span><input type="password" name="mail.pass" value="" placeholder="<?= setting('mail.pass') !== null && setting('mail.pass', '') !== '' ? '••••••••（已保存，留空不修改）' : '邮箱需开启 SMTP 并使用授权码' ?>" autocomplete="new-password"></label>
-        <label class="field"><span class="label">发件人名称</span><input type="text" name="mail.from_name" value="<?= $v('mail.from_name', '一二三CMS') ?>"></label>
+        <label class="field"><span class="label">发件人名称</span><input type="text" name="mail.from_name" value="<?= $v('mail.from_name', CMS_SHORT) ?>"></label>
       </div>
       <h2>咨询记录 AI 草稿</h2>
       <div class="form-grid">

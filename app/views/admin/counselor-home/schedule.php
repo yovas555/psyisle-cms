@@ -4,27 +4,21 @@ $slotCounselorId = (int)($me['id'] ?? 0);
 $slotColumns = array_column(\app\Core\Database::fetchAll('SHOW COLUMNS FROM counselor_slots'), 'Field');
 $slotServiceIdSelect = in_array('service_id', $slotColumns, true) ? 'service_id' : '0 AS service_id';
 $slotRows = \app\Core\Database::fetchAll(
-    "SELECT id, weekday, start_time, end_time, slot_minutes, service_mode, store_id, {$slotServiceIdSelect}
+    "SELECT id, weekday, start_time, end_time, slot_minutes, service_mode, store_id, {$slotServiceIdSelect}, price_cents
      FROM counselor_slots WHERE counselor_id=? ORDER BY weekday, start_time, id",
     [$slotCounselorId]
 );
 $slots = $slotRows;
 $associationColumns = array_column(\app\Core\Database::fetchAll('SHOW COLUMNS FROM counselor_services'), 'Field');
 $associationPriceSelect = in_array('price_cents', $associationColumns, true) ? 'cs.price_cents' : '0 AS price_cents';
+$onlinePriceSelect = in_array('online_price_cents', $associationColumns, true) ? 'cs.online_price_cents' : '0 AS online_price_cents';
+$offlinePriceSelect = in_array('offline_price_cents', $associationColumns, true) ? 'cs.offline_price_cents' : '0 AS offline_price_cents';
 $slotServices = \app\Core\Database::fetchAll(
-    "SELECT s.id, s.name, {$associationPriceSelect}, s.price_from, s.price_to
+    "SELECT s.id, s.name, {$associationPriceSelect}, {$onlinePriceSelect}, {$offlinePriceSelect}, s.price_from, s.price_to
      FROM counselor_services cs JOIN services s ON s.id=cs.service_id
      WHERE cs.counselor_id=? AND s.status=1 ORDER BY s.sort, s.id",
     [$slotCounselorId]
 );
-$storeNames = [];
-try {
-    foreach (\app\Core\Database::fetchAll('SELECT id, name FROM stores WHERE status=1 ORDER BY sort, id') as $slotStore) {
-        $storeNames[(int)$slotStore['id']] = (string)$slotStore['name'];
-    }
-} catch (\Throwable $slotStoreError) {
-    $storeNames = [];
-}
 ?>
 <div class="dash-grid">
   <div class="panel">
@@ -75,72 +69,13 @@ try {
 </div>
 
 <div class="panel" style="margin-top:16px">
-  <h2>项目价格与分时定价</h2>
-  <p class="hint">先设置本咨询师的项目默认价；某天/某个时段需要不同价格时，再填下方项目专属分时价。留空沿用默认价，0 表示不设限制。</p>
+  <h2>项目、门店与价格</h2>
   <form method="post" action="/admin/counselor-home/schedule">
     <?= csrf_field() ?>
-    <input type="hidden" name="act" value="fee">
-    <?php if (!empty($slotServices)): ?>
-    <h3>项目默认价</h3>
-    <table class="table">
-      <thead><tr><th>项目</th><th>全站参考价</th><th>本咨询师价格（元/次）</th></tr></thead>
-      <tbody>
-      <?php foreach ($slotServices as $service): ?>
-      <tr>
-        <td><?= e((string)$service['name']) ?></td>
-        <td><?= e(\app\Services\BookingPricing::formatRange($service['price_from'] ?? null, $service['price_to'] ?? null)) ?></td>
-        <td><input type="number" name="service_prices[<?= (int)$service['id'] ?>]" value="<?= (int)($service['price_cents'] ?? 0) > 0 ? e(number_format((int)$service['price_cents'] / 100, 2, '.', '')) : '' ?>" step="0.01" min="0" style="width:120px"></td>
-      </tr>
-      <?php endforeach; ?>
-      </tbody>
-    </table>
-    <?php else: ?><p class="muted">尚未关联服务项目，请联系机构管理员在咨询师资料中关联。</p><?php endif; ?>
-
-    <h3 style="margin-top:18px">项目专属分时价</h3>
-    <table class="table">
-      <thead><tr><th>星期</th><th>时段</th><th>项目</th><th>分时价格（元/次）</th></tr></thead>
-      <tbody>
-      <?php
-      $week = [1=>'周一',2=>'周二',3=>'周三',4=>'周四',5=>'周五',6=>'周六',7=>'周日'];
-      $feeLookup = [];
-      foreach (($feeArr ?? []) as $f) {
-          $feeLookup[(int)($f['weekday'] ?? 0) . '|' . (string)($f['slot'] ?? '') . '|' . (int)($f['service_id'] ?? 0)] = (int)($f['price_cents'] ?? 0);
-      }
-      $serviceNames = [0 => '通用（未选项目）'];
-      foreach ($slotServices as $service) $serviceNames[(int)$service['id']] = (string)$service['name'];
-      $feeOffers = [];
-      $feeSeen = [];
-      foreach ($slots as $slot) {
-          $slotServiceId = (int)($slot['service_id'] ?? 0);
-          $offerIds = $slotServiceId > 0 ? [$slotServiceId] : array_keys($serviceNames);
-          foreach ($offerIds as $offerId) {
-              $key = (int)$slot['weekday'] . '|' . substr((string)$slot['start_time'], 0, 5) . '|' . (int)$offerId;
-              if (isset($feeSeen[$key])) continue;
-              $feeSeen[$key] = true;
-              $feeOffers[] = $slot + ['offer_service_id' => (int)$offerId, 'fee_key' => $key];
-          }
-      }
-      foreach ($feeOffers as $offerIndex => $offer):
-          $feeCents = $feeLookup[$offer['fee_key']] ?? 0;
-      ?>
-      <tr>
-        <td><?= e($week[(int)$offer['weekday']] ?? '') ?></td>
-        <td><?= e(substr((string)$offer['start_time'],0,5)) ?> - <?= e(substr((string)$offer['end_time'],0,5)) ?></td>
-        <td>
-          <?= e($serviceNames[$offer['offer_service_id']] ?? '项目待定') ?>
-          <input type="hidden" name="fee_overrides[<?= $offerIndex ?>][weekday]" value="<?= (int)$offer['weekday'] ?>">
-          <input type="hidden" name="fee_overrides[<?= $offerIndex ?>][slot]" value="<?= e(substr((string)$offer['start_time'],0,5)) ?>">
-          <input type="hidden" name="fee_overrides[<?= $offerIndex ?>][service_id]" value="<?= (int)$offer['offer_service_id'] ?>">
-        </td>
-        <td><input type="number" name="fee_overrides[<?= $offerIndex ?>][price]" value="<?= $feeCents > 0 ? e(number_format($feeCents / 100, 2, '.', '')) : '' ?>" step="0.01" min="0" style="width:120px"></td>
-      </tr>
-      <?php endforeach; ?>
-      <?php if (empty($feeOffers)): ?><tr><td colspan="4" class="empty">请在上方先设置可约时段</td></tr><?php endif; ?>
-      </tbody>
-    </table>
-    <?php if (!empty($slots) || !empty($slotServices)): ?><button class="btn btn-primary" type="submit">保存价格</button><?php endif; ?>
+    <input type="hidden" name="act" value="pricing">
+    <?php require __DIR__ . '/../partials/counselor-pricing-editor.php'; ?>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">保存价格</button></div>
   </form>
-  <p class="hint">优先级：项目专属分时价 → 本咨询师项目默认价 → 通用分时价 → 全站服务价。未选项目时才使用咨询师通用收费。</p>
 </div>
 
 <div class="panel" style="margin-top:16px">
@@ -193,7 +128,7 @@ try {
 
 <div class="panel" style="margin-top:16px">
   <h2>门店与咨询方式</h2>
-  <p class="hint">面对面咨询会使用排班门店；门店ID为0时沿用咨询师归属门店。视频、电话咨询不要求门店。</p>
+  <p class="hint">以下为机构已授权的执业门店。面对面排班可指定其中一个门店；门店ID为0时使用默认门店。视频、电话咨询不要求门店。</p>
   <?php if (empty($storeNames)): ?>
     <p class="muted">当前没有启用门店，面对面预约将由机构安排。</p>
   <?php else: ?>

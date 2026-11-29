@@ -1,5 +1,5 @@
 -- =============================================================
--- 心屿 PsyIsle CMS 1.0.0 全量建表脚本 (MySQL 5.7+, utf8mb4)
+-- PsyIsle CMS 1.0.0 全量建表脚本 (MySQL 5.7+, utf8mb4)
 -- =============================================================
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
@@ -90,6 +90,7 @@ CREATE TABLE `articles` (
   `seo_title` varchar(150) NULL,
   `seo_keywords` varchar(200) NULL,
   `seo_description` varchar(300) NULL,
+  `seo_geo` text NULL COMMENT 'GEO 摘要与事实清单（AI 生成，管理员审核）',
   `created_by` int unsigned NULL,
   `created_at` datetime NULL,
   `updated_at` datetime NULL,
@@ -107,6 +108,7 @@ CREATE TABLE `pages` (
   `seo_title` varchar(150) NULL,
   `seo_keywords` varchar(200) NULL,
   `seo_description` varchar(300) NULL,
+  `seo_geo` text NULL COMMENT 'GEO 摘要与事实清单（AI 生成，管理员审核）',
   `created_at` datetime NULL,
   `updated_at` datetime NULL,
   PRIMARY KEY (`id`), UNIQUE KEY `uk_slug` (`slug`)
@@ -148,6 +150,7 @@ CREATE TABLE `counselors` (
   `seo_title` varchar(150) NULL,
   `seo_keywords` varchar(200) NULL,
   `seo_description` varchar(300) NULL,
+  `seo_geo` text NULL COMMENT 'GEO 摘要与事实清单（AI 生成，管理员审核）',
   `created_at` datetime NULL,
   `updated_at` datetime NULL,
   PRIMARY KEY (`id`), UNIQUE KEY `uk_slug` (`slug`), KEY `idx_status` (`status`,`sort`)
@@ -163,6 +166,7 @@ CREATE TABLE `counselor_slots` (
   `service_mode` varchar(16) NOT NULL DEFAULT 'all' COMMENT 'all/offline/online',
   `store_id` int unsigned NOT NULL DEFAULT 0 COMMENT '0=沿用咨询师归属门店',
   `service_id` int unsigned NOT NULL DEFAULT 0 COMMENT '0=全部已关联项目',
+  `price_cents` int unsigned NULL DEFAULT NULL COMMENT '该排班固定价；优先于门店和动态价',
   `status` tinyint(1) NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`), KEY `idx_counselor` (`counselor_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -200,6 +204,8 @@ CREATE TABLE `counselor_services` (
   `counselor_id` int unsigned NOT NULL,
   `service_id` int unsigned NOT NULL,
   `price_cents` int unsigned NULL DEFAULT NULL COMMENT '咨询师项目默认价；空=使用全站服务价',
+  `online_price_cents` int unsigned NULL DEFAULT NULL COMMENT '线上/电话项目价；空=使用项目默认价',
+  `offline_price_cents` int unsigned NULL DEFAULT NULL COMMENT '面对面项目价；空=使用项目默认价',
   `created_at` datetime NULL,
   PRIMARY KEY (`counselor_id`,`service_id`),
   KEY `idx_service_counselor` (`service_id`,`counselor_id`)
@@ -276,6 +282,7 @@ CREATE TABLE `services` (
   `seo_title` varchar(150) NULL,
   `seo_keywords` varchar(200) NULL,
   `seo_description` varchar(300) NULL,
+  `seo_geo` text NULL COMMENT 'GEO 摘要与事实清单（AI 生成，管理员审核）',
   `created_at` datetime NULL,
   `updated_at` datetime NULL,
   PRIMARY KEY (`id`), UNIQUE KEY `uk_slug` (`slug`)
@@ -286,6 +293,7 @@ CREATE TABLE `bookings` (
   `code` varchar(20) NOT NULL COMMENT '查询码',
   `service_id` int unsigned NULL,
   `counselor_id` int unsigned NULL,
+  `member_id` int unsigned NULL,
   `name` varchar(40) NOT NULL,
   `gender` tinyint(1) NULL,
   `age_range` varchar(20) NULL,
@@ -295,22 +303,27 @@ CREATE TABLE `bookings` (
   `method` varchar(20) NULL COMMENT '面对面/视频/电话',
   `prefer_date` date NULL,
   `prefer_slot` varchar(60) NULL COMMENT '期望时段描述',
+  `slot_store_id` int unsigned NOT NULL DEFAULT 0 COMMENT '固定时段实际执业门店；线上为0',
   `issue` varchar(1000) NULL COMMENT '主诉概述',
   `urgency` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否紧急求助',
   `status` varchar(20) NOT NULL DEFAULT 'pending' COMMENT 'pending/confirmed/rescheduled/completed/cancelled',
   `amount_cents` int unsigned NULL COMMENT '线上咨询应付金额（分；NULL=未定价）',
-  `pay_status` varchar(12) NOT NULL DEFAULT 'unpaid' COMMENT 'unpaid/paid/free/refunded（面对面=free 线下付）',
+  `pay_status` varchar(12) NOT NULL DEFAULT 'unpaid' COMMENT 'unpaid/paid/refunded；固定预约支付成功才确认',
+  `hold_expires_at` datetime NULL COMMENT '未支付固定时段临时占位截止时间',
   `remind_sms_3h_at` datetime NULL COMMENT '前3小时短信已发送时间（防重）',
   `remind_wx_seen_at` datetime NULL COMMENT '会员确认（进房/点开推送）时间',
   `remind_sms_1h_at` datetime NULL COMMENT '未确认时前1小时短信已发时间（防重）',
   `admin_note` varchar(500) NULL,
   `source` varchar(30) NULL DEFAULT 'web',
   `rule_snapshot` JSON NULL COMMENT '下单时规则快照；历史记录不伪造回填',
+  `price_snapshot` JSON NULL COMMENT '下单时报价、日历与引流规则快照',
   `ip` varchar(64) NULL,
   `created_at` datetime NULL,
   `updated_at` datetime NULL,
   PRIMARY KEY (`id`), UNIQUE KEY `uk_code` (`code`),
-  KEY `idx_status` (`status`), KEY `idx_phone` (`phone`), KEY `idx_created` (`created_at`)
+  KEY `idx_status` (`status`), KEY `idx_phone` (`phone`), KEY `idx_created` (`created_at`),
+  KEY `idx_slot_hold` (`counselor_id`,`prefer_date`,`status`,`pay_status`,`hold_expires_at`),
+  KEY `idx_member` (`member_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `booking_status_events` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -324,6 +337,84 @@ CREATE TABLE `booking_status_events` (
   `created_at` datetime NOT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_booking_events` (`booking_id`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- 多门店执业与门店项目价
+CREATE TABLE `counselor_stores` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `counselor_id` int unsigned NOT NULL,
+  `store_id` int unsigned NOT NULL,
+  `is_default` tinyint(1) NOT NULL DEFAULT 0,
+  `created_at` datetime NULL,
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_counselor_store` (`counselor_id`,`store_id`), KEY `k_store` (`store_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `counselor_store_services` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `counselor_id` int unsigned NOT NULL,
+  `store_id` int unsigned NOT NULL,
+  `service_id` int unsigned NOT NULL,
+  `price_cents` int unsigned NULL DEFAULT NULL,
+  `created_at` datetime NULL,
+  `updated_at` datetime NULL,
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_store_service` (`counselor_id`,`store_id`,`service_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `booking_calendar_days` (
+  `date` date NOT NULL,
+  `day_class` varchar(16) NOT NULL DEFAULT 'workday' COMMENT 'workday/weekend/holiday',
+  `name` varchar(80) NULL,
+  `updated_at` datetime NULL,
+  PRIMARY KEY (`date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `booking_price_rules` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `counselor_id` int unsigned NOT NULL,
+  `name` varchar(80) NOT NULL DEFAULT '',
+  `service_id` int unsigned NOT NULL DEFAULT 0,
+  `store_id` int unsigned NOT NULL DEFAULT 0,
+  `method` varchar(12) NOT NULL DEFAULT 'all' COMMENT 'all/online/offline',
+  `day_class` varchar(16) NOT NULL DEFAULT 'any' COMMENT 'any/workday/weekend/holiday',
+  `weekday` tinyint unsigned NOT NULL DEFAULT 0,
+  `start_date` date NULL,
+  `end_date` date NULL,
+  `start_time` time NULL,
+  `end_time` time NULL,
+  `rule_type` varchar(16) NOT NULL DEFAULT 'fixed' COMMENT 'fixed/percent_off',
+  `value_cents` int unsigned NOT NULL DEFAULT 0,
+  `percent_off` tinyint unsigned NOT NULL DEFAULT 0,
+  `purpose` varchar(12) NOT NULL DEFAULT 'normal' COMMENT 'normal/promo',
+  `priority` int NOT NULL DEFAULT 0,
+  `status` tinyint(1) NOT NULL DEFAULT 1,
+  `created_at` datetime NULL,
+  `updated_at` datetime NULL,
+  PRIMARY KEY (`id`), KEY `k_scope` (`counselor_id`,`status`,`purpose`,`service_id`,`store_id`,`method`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `member_weekly_promos` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `member_id` int unsigned NOT NULL,
+  `week_start` date NOT NULL COMMENT '服务日期所在自然周，周一',
+  `booking_id` int unsigned NOT NULL,
+  `status` varchar(12) NOT NULL DEFAULT 'held' COMMENT 'held/consumed',
+  `hold_expires_at` datetime NULL,
+  `consumed_at` datetime NULL,
+  `created_at` datetime NULL,
+  `updated_at` datetime NULL,
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_member_week` (`member_id`,`week_start`), KEY `k_booking` (`booking_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `wechat_refund_orders` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `out_refund_no` varchar(64) NOT NULL,
+  `pay_order_id` int unsigned NOT NULL,
+  `booking_id` int unsigned NOT NULL DEFAULT 0,
+  `refund_id` varchar(64) NULL,
+  `amount_cents` int unsigned NOT NULL,
+  `total_cents` int unsigned NOT NULL,
+  `status` varchar(16) NOT NULL DEFAULT 'processing' COMMENT 'processing/success/closed/abnormal',
+  `reason` varchar(160) NULL,
+  `operator_id` int unsigned NULL,
+  `created_at` datetime NULL,
+  `updated_at` datetime NULL,
+  `success_at` datetime NULL,
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_out_refund_no` (`out_refund_no`),
+  UNIQUE KEY `uk_refund_id` (`refund_id`), KEY `k_pay_order` (`pay_order_id`,`status`), KEY `k_booking` (`booking_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- 咨询留言
 CREATE TABLE `messages` (
@@ -667,7 +758,13 @@ CREATE TABLE `notify_escalations` (
   `wechat_ok` tinyint(1) NOT NULL DEFAULT 0,
   `mail_ok` tinyint(1) NOT NULL DEFAULT 0,
   `read_at` datetime NULL COMMENT '任一查阅信号落点（已读/点击）',
-  `sms_at` datetime NULL COMMENT '兜底短信处理时间（含无手机号/偏好关闭的跳过）',
+  `sms_at` datetime NULL COMMENT '人工补发短信成功时间',
+  `admin_notified_at` datetime NULL COMMENT '已提醒管理员人工处理',
+  `closed_at` datetime NULL COMMENT '兜底提醒关闭时间',
+  `close_reason` varchar(30) NULL COMMENT 'manual/phone_handled/booking_cancelled/booking_completed/booking_started',
+  `closed_by` int unsigned NULL,
+  `closed_by_name` varchar(80) NULL,
+  `close_note` varchar(255) NULL,
   `created_at` datetime NULL,
   PRIMARY KEY (`id`), UNIQUE KEY `uk_token` (`click_token`), KEY `k_member` (`member_id`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,4 +1,6 @@
-<?php /** 文章详情 */ $schemaList = []; ?>
+<?php /** 文章详情 */
+$schemaList = array_values(array_filter([$articleSchema ?? null, $breadcrumbSchema ?? null]));
+?>
 <article class="section article-detail">
   <div class="container narrow">
     <header class="article-head">

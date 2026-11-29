@@ -31,6 +31,7 @@ class MemberNotifyService
         'booking_cancel' => '预约已取消',
         'booking_reschedule' => '预约改期申请',
         'booking_completed' => '咨询已完成',
+        'booking_refund' => '咨询退款',
         'booking_remind' => '咨询提醒',
         'order_created' => '咨询套餐下单成功',
         'order_paid' => '支付成功',
@@ -238,6 +239,11 @@ class MemberNotifyService
                     read_at datetime NULL,
                     sms_at datetime NULL,
                     admin_notified_at datetime NULL,
+                    closed_at datetime NULL,
+                    close_reason varchar(30) NULL,
+                    closed_by int unsigned NULL,
+                    closed_by_name varchar(80) NULL,
+                    close_note varchar(255) NULL,
                     created_at datetime NULL,
                     PRIMARY KEY (id),
                     UNIQUE KEY uk_token (click_token),
@@ -247,6 +253,17 @@ class MemberNotifyService
             // v2.20.1 幂等迁移：存量表补 admin_notified_at（兜底改管理员人工补发制的台账标记）
             $hasAn = (int)Database::value("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='notify_escalations' AND COLUMN_NAME='admin_notified_at'");
             if (!$hasAn) Database::run("ALTER TABLE notify_escalations ADD COLUMN admin_notified_at datetime NULL AFTER sms_at");
+            $columns = [
+                'closed_at' => 'datetime NULL AFTER admin_notified_at',
+                'close_reason' => 'varchar(30) NULL AFTER closed_at',
+                'closed_by' => 'int unsigned NULL AFTER close_reason',
+                'closed_by_name' => 'varchar(80) NULL AFTER closed_by',
+                'close_note' => 'varchar(255) NULL AFTER closed_by_name',
+            ];
+            foreach ($columns as $name => $definition) {
+                $has = (int)Database::value("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='notify_escalations' AND COLUMN_NAME=?", [$name]);
+                if (!$has) Database::run("ALTER TABLE notify_escalations ADD COLUMN $name $definition");
+            }
         } catch (\Throwable $t) {
             Logger::error('member-notify', 'ensure escalation table: ' . $t->getMessage());
         }
@@ -298,6 +315,70 @@ class MemberNotifyService
         }
     }
 
+    /** 关联预约已取消、完成或到咨询开始时间后，兜底提醒不再需要人工补发。 */
+    public static function escalationExpiredForBooking(array $booking): ?string
+    {
+        $status = (string)($booking['status'] ?? '');
+        if (in_array($status, ['cancelled', 'completed'], true)) return 'booking_' . $status;
+        if ($status !== 'confirmed') return null;
+        $date = trim((string)($booking['prefer_date'] ?? ''));
+        $slot = trim((string)($booking['prefer_slot'] ?? ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || !preg_match('/^\d{2}:\d{2}/', $slot)) return null;
+        $start = strtotime($date . ' ' . substr($slot, 0, 5));
+        return $start !== false && $start <= time() ? 'booking_started' : null;
+    }
+
+    /** 自动关闭与已失效预约关联的未查阅兜底，返回关闭条数。 */
+    public static function closeStaleEscalations(int $limit = 200): int
+    {
+        self::ensureEscalationTable();
+        $limit = max(1, min(1000, $limit));
+        $closed = 0;
+        try {
+            $rows = Database::fetchAll(
+                "SELECT e.*, b.status AS status, b.prefer_date, b.prefer_slot
+                 FROM notify_escalations e JOIN bookings b ON b.code=e.ref_id
+                 WHERE e.ref_type='booking' AND e.closed_at IS NULL
+                   AND (b.status IN ('cancelled','completed')
+                     OR (b.status='confirmed' AND STR_TO_DATE(CONCAT(b.prefer_date,' ',LEFT(b.prefer_slot,5)), '%Y-%m-%d %H:%i')<=NOW()))
+                 ORDER BY e.id DESC LIMIT ?", [$limit]);
+            foreach ($rows as $row) {
+                $reason = self::escalationExpiredForBooking($row);
+                if ($reason === null) continue;
+                $changed = Database::run(
+                    'UPDATE notify_escalations SET closed_at=?, close_reason=?, closed_by=?, closed_by_name=?, close_note=? WHERE id=? AND closed_at IS NULL',
+                    [date('Y-m-d H:i:s'), $reason, 0, '系统', '关联预约已取消、完成或咨询已开始，自动停止短信兜底', (int)$row['id']]
+                );
+                if ($changed > 0) {
+                    $closed++;
+                    self::log((int)$row['member_id'], (string)$row['event'], 'escalate', 'closed', $reason, '兜底提醒自动关闭');
+                }
+            }
+        } catch (\Throwable $t) {
+            Logger::error('member-notify', 'close stale escalations: ' . $t->getMessage());
+        }
+        return $closed;
+    }
+
+    /** 人工关闭或登记电话沟通过；返回 [ok, message, escalation]。 */
+    public static function closeEscalationManually(int $escalationId, string $reason, int $actorId, string $actorName, string $note = ''): array
+    {
+        self::ensureEscalationTable();
+        if (!in_array($reason, ['manual', 'phone_handled'], true)) return [false, '不支持的办结方式', null];
+        if ($escalationId <= 0 || $actorId <= 0) return [false, '办结人信息无效', null];
+        $e = Database::fetch('SELECT * FROM notify_escalations WHERE id=?', [$escalationId]);
+        if (!$e) return [false, '台账记录不存在', null];
+        if (!empty($e['closed_at'])) return [false, '该兜底提醒已关闭', $e];
+        $changed = Database::run(
+            'UPDATE notify_escalations SET closed_at=?, close_reason=?, closed_by=?, closed_by_name=?, close_note=? WHERE id=? AND closed_at IS NULL',
+            [date('Y-m-d H:i:s'), $reason, $actorId, str_take($actorName, 80, ''), str_take(trim($note), 255, ''), $escalationId]
+        );
+        if ($changed < 1) return [false, '该兜底提醒状态已变化，请刷新后重试', $e];
+        $e = Database::fetch('SELECT * FROM notify_escalations WHERE id=?', [$escalationId]) ?: $e;
+        self::log((int)$e['member_id'], (string)$e['event'], 'escalate', 'closed', $reason, $reason === 'phone_handled' ? '管理员登记电话沟通过' : '管理员手动关闭');
+        return [true, $reason === 'phone_handled' ? '已登记电话沟通过' : '已手动关闭', $e];
+    }
+
     /**
      * Cron 每分钟 sweep：推送满 30 分钟仍未查阅 → 补发短信兜底（一次性，sms_at 防重）。
      * 口径（用户拍板 2026-11-19）：「微信和邮件推送都未被查阅（至少半小时）后的补充推送」；
@@ -311,13 +392,14 @@ class MemberNotifyService
     public static function sweepEscalations(): int
     {
         self::ensureEscalationTable();
+        self::closeStaleEscalations();
         $notified = 0;
         try {
             $rows = Database::fetchAll(
                 "SELECT e.id, e.member_id, e.event, e.ref_type, e.ref_id, e.click_token, m.name AS m_name, m.phone AS m_phone
                  FROM notify_escalations e
                  JOIN members m ON m.id=e.member_id AND m.status='active'
-                 WHERE e.admin_notified_at IS NULL AND e.sms_at IS NULL AND e.read_at IS NULL
+                 WHERE e.admin_notified_at IS NULL AND e.sms_at IS NULL AND e.read_at IS NULL AND e.closed_at IS NULL
                    AND e.created_at <= NOW() - INTERVAL 30 MINUTE LIMIT 30");
             foreach ($rows as $e) {
                 $label = self::EVENTS[(string)$e['event']] ?? '通知';
@@ -343,16 +425,28 @@ class MemberNotifyService
     public static function resendEscalationSms(int $escalationId): array
     {
         self::ensureEscalationTable();
-        if (!class_exists(\plugins\smsnotify\Plugin::class) || !(bool)setting('sms.enabled', '0')
-            || trim((string)setting('sms.template_code', '')) === '') {
-            return [false, '短信通道未配置（系统设置→短信），无法补发'];
-        }
         $e = Database::fetch(
             'SELECT e.*, m.phone AS m_phone FROM notify_escalations e JOIN members m ON m.id=e.member_id AND m.status=\'active\' WHERE e.id=?',
             [$escalationId]);
         if (!$e) return [false, '台账记录不存在'];
-        if ((string)$e['read_at'] !== '') return [false, '该会员已查阅此通知，无需补发'];
-        if ((string)$e['sms_at'] !== '') return [false, '该条短信已补发过（避免重复打扰）'];
+        if (!empty($e['closed_at'])) return [false, '该兜底提醒已关闭，无需补发'];
+        if ((string)($e['read_at'] ?? '') !== '') return [false, '该会员已查阅此通知，无需补发'];
+        if ((string)($e['sms_at'] ?? '') !== '') return [false, '该条短信已补发过（避免重复打扰）'];
+        if (($e['ref_type'] ?? '') === 'booking') {
+            $booking = Database::fetch('SELECT * FROM bookings WHERE code=?', [(string)$e['ref_id']]);
+            $expired = $booking ? self::escalationExpiredForBooking($booking) : 'booking_missing';
+            if ($expired !== null) {
+                Database::run(
+                    'UPDATE notify_escalations SET closed_at=?, close_reason=?, closed_by=?, closed_by_name=?, close_note=? WHERE id=? AND closed_at IS NULL',
+                    [date('Y-m-d H:i:s'), $expired, 0, '系统', '关联预约已失效或不存在，停止补发', $escalationId]
+                );
+                return [false, '关联预约已失效，兜底提醒已自动关闭'];
+            }
+        }
+        if (!class_exists(\plugins\smsnotify\Plugin::class) || !(bool)setting('sms.enabled', '0')
+            || trim((string)setting('sms.template_code', '')) === '') {
+            return [false, '短信通道未配置（系统设置→短信），无法补发'];
+        }
         $phone = (string)$e['m_phone'];
         if (!preg_match('/^1[3-9]\d{9}$/', $phone)) return [false, '会员手机号无效'];
         $label = self::EVENTS[(string)$e['event']] ?? '通知';
@@ -364,10 +458,15 @@ class MemberNotifyService
             : ['store' => str_take($site, 12, ''), 'event' => str_take($label, 20, ''), 'time' => date('m-d H:i')];
         $ok = \plugins\smsnotify\Plugin::sendMemberSms($phone, $param,
             (bool)setting('sms.template_url_enabled', '0') ? '' : $link);
-        Database::run('UPDATE notify_escalations SET sms_at=NOW() WHERE id=?', [$escalationId]);
-        self::log((int)$e['member_id'], (string)$e['event'], 'sms', $ok ? 'ok' : 'fail',
-            $ok ? null : '管理员手动补发失败', $label . '（管理员手动补发，含查阅短链）');
-        return $ok ? [true, '补发短信成功（含查阅链接，点击即回执）'] : [false, '补发失败：' . ($ok === false ? '通道返回异常' : '未知错误')];
+        if (!$ok) {
+            self::log((int)$e['member_id'], (string)$e['event'], 'sms', 'fail',
+                '管理员手动补发失败', $label . '（管理员手动补发，含查阅短链）');
+            return [false, '补发失败：短信通道返回异常，记录仍保留在待处理列表'];
+        }
+        $changed = Database::run('UPDATE notify_escalations SET sms_at=NOW() WHERE id=? AND closed_at IS NULL AND sms_at IS NULL', [$escalationId]);
+        self::log((int)$e['member_id'], (string)$e['event'], 'sms', 'ok',
+            $changed > 0 ? null : '发送后台账状态已变化', $label . '（管理员手动补发，含查阅短链）');
+        return $changed > 0 ? [true, '补发短信成功（含查阅链接，点击即回执）'] : [false, '短信已发送，但台账状态已变化，请刷新核对'];
     }
 
     /** 品牌邮件（对标 VIP 站邮件口径：清晰正文+键值明细+行动链接）；CTA 优先走中转短链（查阅回执） */

@@ -1,6 +1,6 @@
 ﻿<?php
 /** 前台布局（SEO/GEO 友好） */
-$siteName = (string)setting('site.name', '一二三');
+$siteName = (string)setting('site.name', CMS_SHORT);
 $meta = $meta ?? ['title' => $siteName, 'keywords' => '', 'description' => '', 'canonical' => null, 'og' => []];
 $crumbs = $crumbs ?? [];
 $noindex = !empty($noindex);
@@ -22,19 +22,20 @@ if ($brandMark === '') { $brandMark = $siteName !== '' ? mb_substr($siteName, 0,
 $brandMark = mb_substr($brandMark, 0, 3);
 $brandMarkSm = mb_strlen($brandMark) >= 3;
 // 页脚法律链接：导航表已有同路径就不重复追加
-$footerPaths = [];
-foreach ($footerNavs as $n) {
-    $path = (string)parse_url((string)$n['url'], PHP_URL_PATH);
-    if ($path === '') { $path = (string)$n['url']; }
-    if ($path !== '' && $path[0] !== '/') { $path = '/' . $path; }
-    $footerPaths[] = $path;
-}
+$navPath = static function (string $url): string {
+    $path = (string)parse_url($url, PHP_URL_PATH);
+    if ($path === '') { $path = $url; }
+    return $path[0] !== '/' ? '/' . $path : $path;
+};
 $legalLinks = [
     ['/p/privacy', '隐私政策'],
     ['/p/consent', '知情同意'],
+    ['/p/agreement', '咨询协议'],
     ['/p/crisis', '危机干预资源'],
 ];
-// 底部 CMS 标识：无「去版权」权限强制显示；专业版可在系统设置中关闭
+$legalPaths = array_column($legalLinks, 0);
+$footerPaths = array_map($navPath, array_column($footerNavs, 'url'));
+// 底部系统标识：名称固定为 CMS_SHORT 不可改；无「去版权」权限强制显示，永久版可在系统设置中整行关闭
 $brandShown = \app\Services\LicenseService::feature('remove_brand')
     ? (bool)setting('site.powered_by', '1')
     : true;
@@ -57,7 +58,8 @@ $brandShown = \app\Services\LicenseService::feature('remove_brand')
 <meta property="og:image" content="<?= e($meta['og']['image'] ?? url('/assets/img/og-default.png')) ?>">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/rss+xml" title="<?= e($siteName) ?> RSS" href="<?= url('/rss.xml') ?>">
-<link rel="icon" type="image/png" href="<?= url('/assets/img/favicon.png') ?>">
+<link rel="icon" type="image/svg+xml" href="<?= url('/assets/img/psyisle-mark.svg') ?>">
+<link rel="alternate icon" type="image/png" href="<?= url('/assets/img/favicon.png') ?>">
 <?php $frontTheme = preg_replace('/[^a-z\-]/', '', (string)setting('site.theme', 'healing')); ?>
 <link rel="stylesheet" href="<?= asset('css/theme.css') ?>">
 <?php if ($frontTheme && $frontTheme !== 'healing'): ?>
@@ -134,9 +136,10 @@ $brandShown = \app\Services\LicenseService::feature('remove_brand')
     </div>
     <div class="footer-links">
       <p class="footer-h">快速导航</p>
-      <?php foreach ($footerNavs as $n): ?><a href="<?= e($n['url']) ?>"><?= e($n['title']) ?></a><?php endforeach; ?>
+      <?php foreach ($footerNavs as $n): ?>
+      <a class="<?= in_array($navPath((string)$n['url']), $legalPaths, true) ? 'footer-legal' : '' ?>" href="<?= e($n['url']) ?>"><?= e($n['title']) ?></a><?php endforeach; ?>
       <?php foreach ($legalLinks as [$path, $label]): if (!in_array($path, $footerPaths, true)): ?>
-      <a href="<?= url($path) ?>"><?= e($label) ?></a>
+      <a class="footer-legal" href="<?= url($path) ?>"><?= e($label) ?></a>
       <?php endif; endforeach; ?>
     </div>
     <div class="footer-contact">
@@ -165,7 +168,7 @@ $brandShown = \app\Services\LicenseService::feature('remove_brand')
     <div class="container">
       <?php if ($brandShown): ?>
       <span class="powered-by">Powered by
-        <a href="<?= CMS_VENDOR_URL ?>" target="_blank" rel="noopener">123xl-cms</a>
+        <a href="<?= CMS_VENDOR_URL ?>" target="_blank" rel="noopener"><?= CMS_SHORT ?></a>
         <span class="cms-ver">V<?= CMS_VERSION ?></span>
       </span><span class="dot">·</span>
       <?php endif; ?>

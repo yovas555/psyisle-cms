@@ -23,7 +23,7 @@
   <thead><tr><th>#</th><th>姓名</th><th>手机</th><th>服务/咨询师</th><th>期望时间</th><th>方式</th><th>来源</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
   <tbody>
   <?php if (!$rows): ?><tr><td colspan="10" class="empty">暂无预约</td></tr><?php endif; ?>
-  <?php foreach ($rows as $b): ?>
+  <?php foreach ($rows as $b): $expiredUnpaid = \app\Services\BookingLifecycle::isUnpaidExpired($b); ?>
   <tr>
     <td><?= (int)$b['id'] ?></td>
     <td><a href="/admin/bookings/<?= (int)$b['id'] ?>/edit"><?= e($b['name']) ?></a><?= $b['urgency'] ? ' <b class="badge warn">急</b>' : '' ?></td>
@@ -31,8 +31,9 @@
     <td><?= e($b['svc'] ?: '—') ?><?= $b['cname'] ? ' / ' . e($b['cname']) : '' ?></td>
     <td><?= e(($b['prefer_date'] ?: '不限') . ' ' . str_take((string)$b['prefer_slot'], 10, '')) ?></td>
     <td><?= e($b['method'] ?: '—') ?></td>
-    <td><?= e(['assessment' => '量表转化', 'chat' => 'AI 客服', 'counselor' => '咨询师页', 'web' => '官网'][($b['source'] ?? 'web')] ?? $b['source']) ?></td>
+    <td><?= e(['assessment' => '量表转化', 'chat' => 'AI 客服', 'counselor' => '咨询师页', 'slot' => '时段预约', 'web' => '官网'][($b['source'] ?? 'web')] ?? $b['source']) ?></td>
     <td>
+      <?php if ($expiredUnpaid): ?><b class="badge warn">未支付已到期</b><?php endif; ?>
       <form method="post" action="/admin/bookings/status/<?= (int)$b['id'] ?>" class="inline-status" onchange-target="1">
         <?= csrf_field() ?>
         <input type="hidden" name="admin_note" value="<?= e((string)$b['admin_note']) ?>">
@@ -46,7 +47,16 @@
       </form>
     </td>
     <td class="muted"><?= e(dt((string)$b['created_at'])) ?></td>
-    <td class="ops"><a class="btn btn-sm btn-ghost" href="/admin/bookings/<?= (int)$b['id'] ?>/edit">处理</a></td>
+    <td class="ops">
+      <a class="btn btn-sm btn-ghost" href="/admin/bookings/<?= (int)$b['id'] ?>/edit">处理</a>
+      <?php if ($expiredUnpaid): ?>
+      <form method="post" action="/admin/bookings/close-expired/<?= (int)$b['id'] ?>" class="inline-status" data-confirm="关闭这条已到期且未支付的预约？">
+        <?= csrf_field() ?>
+        <input type="hidden" name="admin_note" value="管理员关闭到期未支付预约">
+        <button class="btn btn-sm btn-danger" type="submit">关闭预约</button>
+      </form>
+      <?php endif; ?>
+    </td>
   </tr>
   <?php endforeach; ?>
   </tbody>

@@ -316,12 +316,14 @@ class MemberService
         }
     }
 
-    /** 我的预约（本人手机号匹配） */
+    /** 我的预约：在线预约按会员身份，历史预约保留手机号归属 */
     public static function myBookings(int $memberId, string $phone): array
     {
         return Database::fetchAll(
-            'SELECT id, code, name, status, method, prefer_date, prefer_slot, issue, admin_note, created_at, amount_cents, pay_status
-             FROM bookings WHERE phone=? ORDER BY created_at DESC LIMIT 50', [$phone]);
+            'SELECT id, code, name, status, method, prefer_date, prefer_slot, issue, admin_note, created_at,
+                    amount_cents, pay_status, source, member_id, slot_store_id, hold_expires_at, price_snapshot
+             FROM bookings WHERE (member_id=? AND source="slot") OR (source<>"slot" AND phone=?)
+             ORDER BY created_at DESC LIMIT 50', [$memberId, $phone]);
     }
 
     public static function bookingStartTs(array $booking): ?int
@@ -363,12 +365,26 @@ class MemberService
     public static function cancelForMember(array $m, int $bookingId): array
     {
         if (!$m) return [false, '请先登录'];
-        $b = Database::fetch('SELECT * FROM bookings WHERE id=? AND phone=?', [$bookingId, $m['phone']]);
+        $b = Database::fetch(
+            'SELECT * FROM bookings WHERE id=? AND ((source="slot" AND member_id=?) OR (source<>"slot" AND phone=?))',
+            [$bookingId, (int)$m['id'], $m['phone']]
+        );
         if (!$b) return [false, '预约不存在或无权操作'];
         if (!in_array($b['status'], ['pending', 'confirmed', 'rescheduled'], true)) return [false, '当前状态不可取消'];
-        [$ok, $message, $updated, $changed] = BookingLifecycle::transition(
-            $bookingId, 'cancelled', (int)$m['id'], (string)($m['name'] ?: '会员'), '会员自助取消', true
-        );
+        if ((string)$b['source'] === 'slot' && (string)$b['pay_status'] === 'unpaid') {
+            if (!class_exists(\plugins\wechatpay\Plugin::class)) return [false, '支付组件未安装，暂不能取消待支付预约'];
+            [$ok, $message, $updated, $changed] = \plugins\wechatpay\Plugin::closeBookingPayment((int)$m['id'], $bookingId);
+        } else {
+            $blocked = BookingLifecycle::cancellationBlockReason($b);
+            if ($blocked !== null) return [false, $blocked];
+            if ((string)$b['source'] === 'slot' && in_array((string)$b['pay_status'], ['paid', 'refunding'], true)) {
+                if (!class_exists(\plugins\wechatpay\Plugin::class)) return [false, '支付组件未安装，暂不能申请退款'];
+                return \plugins\wechatpay\Plugin::refundMemberBooking((int)$m['id'], $bookingId, '会员自助取消');
+            }
+            [$ok, $message, $updated, $changed] = BookingLifecycle::transition(
+                $bookingId, 'cancelled', (int)$m['id'], (string)($m['name'] ?: '会员'), '会员自助取消', true
+            );
+        }
         if (!$ok) return [$ok, $message];
         if (!$changed) return [true, '预约已取消'];
         $b = $updated;
@@ -409,8 +425,11 @@ class MemberService
     {
         if (is_int($m)) $m = self::current() ?? [];
         if (!$m) return [false, '请先登录'];
-        $b = Database::fetch('SELECT * FROM bookings WHERE id=? AND phone=?', [$bookingId, $m['phone']]);
+        $b = Database::fetch('SELECT * FROM bookings WHERE id=? AND ((source="slot" AND member_id=?) OR (source<>"slot" AND phone=?))', [$bookingId, (int)$m['id'], $m['phone']]);
         if (!$b) return [false, '预约不存在或无权操作'];
+        if ((string)($b['source'] ?? '') === 'slot' && (string)($b['pay_status'] ?? '') !== 'paid') {
+            return [false, '待支付预约不能申请改期，请先完成支付或取消预约'];
+        }
         if (!in_array($b['status'], ['pending', 'confirmed', 'rescheduled'], true)) return [false, '当前状态不可申请改期'];
         $newSlot = str_take(trim($newSlot), 50, '');
         $targetStart = self::rescheduleStartTs($newDate, $newSlot);

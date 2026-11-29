@@ -1,5 +1,5 @@
 /* ==========================================================================
-   一二三心理咨询网站系统 — 前台主题样式
+   PsyIsle 心理咨询网站系统 — 前台主题样式
    --------------------------------------------------------------------------
    设计基调：治愈系暖青绿 + 暖白米底 + 暖橙点缀，克制、安全、温暖。
    零外部依赖：系统字体栈，无外部图片/字体/URL，装饰全部由 CSS 渐变实现。
@@ -2042,6 +2042,14 @@ input[type="checkbox"] {
 
   .table { font-size: 13.5px; }
   .table th, .table td { padding: 9px 12px; }
+
+  /* 页脚精简：站名 + 联系方式，去掉介绍、快速导航与公众号二维码；法务链接留一行 */
+  .footer-desc, .footer-links .footer-h, .footer-links a:not(.footer-legal), .site-footer .qr { display: none; }
+  .footer-cols { gap: 14px; padding-top: 30px; padding-bottom: 24px; }
+  .footer-brand .brand-name { margin-bottom: 6px; }
+  .footer-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .footer-contact .footer-h { margin-bottom: 8px; }
+  .footer-contact p { margin-bottom: 6px; }
 
   .search-list li {
     flex-direction: column;

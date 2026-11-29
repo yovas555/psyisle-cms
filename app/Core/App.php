@@ -45,6 +45,9 @@ class App
         // IndexNow key 验证文件 /{key}.txt
         $r->get('/{keytxt:[a-f0-9]{8,40}}\.txt', 'StaticPage@indexNowKey');
 
+        // v2.44.0 签署短链：短信模板里只能写「固定域名 + /s/${code}」，转发到插件真实路径
+        $r->get('/s/{code:S[0-9a-zA-Z]{7}}', 'Slink@redirect');
+
         // ===== 静态路由 =====
         $r->get('/', 'Home@index');
         $r->get('/home', 'Home@index');
@@ -53,7 +56,9 @@ class App
         $r->get('/faq', 'Page@faq');
         $r->get('/search', 'Search@index');
         $r->get('/booking', 'Booking@create');
+        $r->get('/booking/apply', 'Booking@apply');
         $r->post('/booking', 'Booking@store');
+        $r->post('/booking/apply', 'Booking@store');
         $r->get('/booking/confirm', 'Booking@confirm');
         $r->get('/booking/success', 'Booking@success');
         $r->get('/booking/prepare', 'Booking@prepare');
@@ -172,7 +177,7 @@ class App
         $r->post('/admin/plugins/toggle/{slug:[a-z0-9\-]+}', 'Admin\Plugin@toggle');
         $r->post('/admin/plugins/uninstall/{slug:[a-z0-9\-]+}', 'Admin\Plugin@uninstall');
         $r->post('/admin/plugin/{slug:[a-z0-9\-]+}/save-settings', 'Admin\Plugin@saveSettings');
-        $r->post('/admin/plugin/{slug:[a-z0-9\-]+}/{action:add-kb|kb-toggle|kb-delete|send-test|save-override|delete-override|mark-attendance|export-stats|sale-package|delete-package|save-package|save-coupon|delete-coupon|use-session|unbind-member|query-order|credit-order|save-template|delete-template|initiate|revoke|save-store|delete-store|save-enterprise|delete-enterprise|reset-code|confirm-request|reject-request|ping-test|export-archive|print-archive|adjust-points}', 'Admin\Plugin@pluginAction');
+        $r->post('/admin/plugin/{slug:[a-z0-9\-]+}/{action:add-kb|kb-toggle|kb-delete|send-test|save-override|delete-override|mark-attendance|export-stats|sale-package|delete-package|save-package|save-coupon|delete-coupon|use-session|unbind-member|query-order|credit-order|save-template|delete-template|initiate|revoke|save-store|delete-store|save-enterprise|delete-enterprise|reset-code|confirm-request|reject-request|ping-test|export-archive|print-archive|adjust-points|selfcheck|api}', 'Admin\Plugin@pluginAction');
         $r->get('/admin/plugin/{slug:[a-z0-9\-]+}{path:(?:/[\w\-]+)*}', 'Admin\Plugin@page');
         // 前台插件网关（仅 manifest.frontend_route=true 的启用插件可用）
         $r->get('/plugin/{slug:[a-z0-9\-]+}{path:(?:/[\w\-]+)*}', 'PluginGate@front');
@@ -303,6 +308,7 @@ class App
         $r->post('/admin/notifications/delete/{id:\d+}', 'Admin\Notification@delete');
         $r->post('/admin/notifications/clear-all', 'Admin\Notification@clearAll');
         $r->post('/admin/notifications/resend-sms/{id:\d+}', 'Admin\Notification@resendSms');
+        $r->post('/admin/notifications/close-escalation/{id:\d+}', 'Admin\Notification@closeEscalation');
         $r->post('/admin/chat/destroy/{id:\d+}', 'Admin\Chat@destroy');
         $r->post('/admin/bookings/send-sms/{id:\d+}', 'Admin\Booking@sendSmsNow');
         $r->post('/admin/chat/handback/{id:\d+}', 'Admin\Chat@handback');
@@ -310,7 +316,11 @@ class App
         $r->post('/admin/chat/cleanup', 'Admin\Chat@cleanup');
         $r->post('/admin/messages/reply/{id:\d+}', 'Admin\Message@reply');
         $r->post('/admin/bookings/status/{id:\d+}', 'Admin\Booking@setStatus');
-        $r->get('/admin/bookings/export', 'Admin\Booking@export');
+        $r->post('/admin/bookings/close-expired/{id:\d+}', 'Admin\Booking@closeExpiredUnpaid');
+        $r->get('/admin/bookings/{id:\d+}/reschedule-options', 'Admin\Booking@rescheduleOptions');
+    $r->post('/admin/bookings/{id:\d+}/reschedule', 'Admin\Booking@reschedule');
+    $r->post('/admin/bookings/{id:\d+}/refund', 'Admin\Booking@refund');
+    $r->get('/admin/bookings/export', 'Admin\Booking@export');
         $r->get('/admin/messages/export', 'Admin\Message@export');
         $r->get('/admin/assessments', 'Admin\Assessment@index');
         $r->post('/admin/assessments/toggle/{id:\d+}', 'Admin\Assessment@toggle');

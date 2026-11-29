@@ -67,6 +67,7 @@ class Page extends Base
         'seo_title' => ['SEO 标题', 'text', []],
         'seo_keywords' => ['SEO 关键词', 'text', []],
         'seo_description' => ['SEO 描述', 'textarea', ['rows' => 2]],
+        'seo_geo' => ['GEO 摘要与事实（JSON，由 AI 生成）', 'textarea', ['rows' => 5, 'hint' => '可在 AI SEO / GEO 工作台生成并保存']],
     ];
 
     protected function beforeSave(array &$data, ?int $id, string $mode): void

@@ -57,6 +57,19 @@ class Database
     public static function transaction(callable $fn)
     {
         $pdo = self::pdo();
+        if ($pdo->inTransaction()) {
+            $savepoint = 'psy_nested_' . bin2hex(random_bytes(6));
+            $pdo->exec('SAVEPOINT ' . $savepoint);
+            try {
+                $r = $fn();
+                $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                return $r;
+            } catch (\Throwable $t) {
+                $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+                throw $t;
+            }
+        }
         $pdo->beginTransaction();
         try {
             $r = $fn();

@@ -21,7 +21,7 @@
         <input type="email" name="email" maxlength="120" placeholder="接收预约与订单通知（推荐填写）">
       </label>
       <button class="btn btn-primary btn-block" type="submit">注册</button>
-      <p class="hint">注册即表示同意<a href="<?= url('/p/consent') ?>" target="_blank">《咨询知情同意书》</a>与<a href="<?= url('/p/privacy') ?>" target="_blank">《隐私政策》</a>。已有账号？<a href="<?= url('/member/login') ?>">去登录</a></p>
+      <p class="hint">注册即表示同意<a href="<?= url('/p/consent') ?>" target="_blank">《咨询知情同意书》</a>、<a href="<?= url('/p/agreement') ?>" target="_blank">《咨询服务协议》</a>与<a href="<?= url('/p/privacy') ?>" target="_blank">《隐私政策》</a>。已有账号？<a href="<?= url('/member/login') ?>">去登录</a></p>
     </form>
   </div>
 </div>

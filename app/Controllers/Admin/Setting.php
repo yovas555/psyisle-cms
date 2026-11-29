@@ -152,7 +152,7 @@ class Setting extends Base
         if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
             json_out(['ok' => false, 'msg' => '邮箱格式不正确']);
         }
-        [$ok, $err] = Mailer::send($to, '【' . setting('site.name', '一二三') . '】SMTP 配置测试', '<p>这是一封测试邮件，收到即表示 SMTP 配置正确。</p>');
+        [$ok, $err] = Mailer::send($to, '【' . setting('site.name', CMS_SHORT) . '】SMTP 配置测试', '<p>这是一封测试邮件，收到即表示 SMTP 配置正确。</p>');
         json_out(['ok' => $ok, 'msg' => $ok ? '测试邮件已发送，请查收' : ('发送失败：' . $err)]);
     }
 }

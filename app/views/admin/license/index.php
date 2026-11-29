@@ -43,7 +43,7 @@
           <?php if ($u['counselors']['over']): ?><span class="err-text">（超出配额，新增咨询师请联系续费升级）</span><?php endif; ?>
         </td></tr>
       <tr><th>多门店</th><td><?= $u['multisite'] ? '<span class="ok-text">✔ 支持</span>' : '—（专业版及以上）' ?></td></tr>
-      <tr><th>去版权</th><td><?= $u['remove_brand'] ? '<span class="ok-text">✔ 可关闭</span>' : '—（永久版）' ?></td></tr>
+      <tr><th>去版权</th><td><?= $u['remove_brand'] ? '<span class="ok-text">✔ 可整行关闭标识</span>' : '—（标识固定显示，名称均不可改）' ?></td></tr>
       <tr><th>商业插件</th><td><?= $u['commercial_plugins'] ? '<span class="ok-text">✔ 全部永久使用</span>' : '—（永久版全部，其他版本按授权位）' ?></td></tr>
       <tr><th>AI 客服</th><td><?= $u['ai_chat'] ? '<span class="ok-text">✔ 已启用</span>' : '<span class="draft">✗ 已降级（远程校验超期）</span>' ?></td></tr>
     </table>

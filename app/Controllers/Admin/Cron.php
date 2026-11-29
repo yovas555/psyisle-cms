@@ -91,12 +91,13 @@ class Cron
     {
         if (!$this->guard()) { http_response_code(403); echo 'forbidden'; exit; }
         $done = \app\Core\PluginManager::runCron('minutely');
+        $expiredBookings = \app\Services\BookingLifecycle::expireUnpaidWithoutActiveOrders();
         self::sessionReminders(); // v2.14.0：咨询提醒引擎（3h 短信 / 10min RTC 微信 / 1h 未确认短信）
         // v2.17.0：短信兜底 sweep（推送 30 分钟未查阅 → 补发短信；notify_escalations 台账防重）
         $smsFallback = \app\Services\MemberNotifyService::sweepEscalations();
         // v2.23.0：随访计划生成器（每日一次，settings 记 last_run 防重）
         $planGen = self::followupPlanGenerate();
-        echo json_encode(['ok' => true, 'jobs' => $done, 'reminders' => true, 'sms_fallback' => $smsFallback, 'plan_gen' => $planGen], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => true, 'jobs' => $done, 'expired_bookings' => $expiredBookings, 'reminders' => true, 'sms_fallback' => $smsFallback, 'plan_gen' => $planGen], JSON_UNESCAPED_UNICODE);
     }
 
     /** v2.23.0：随访计划每日生成（P2-A）。幂等：同日只跑一次，生成器内部按 next_due_at 递推 + 次数封顶。 */

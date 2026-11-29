@@ -8,7 +8,7 @@ foreach ($stats as $s0) { $maxPv = max($maxPv, (int)$s0['pv']); }
 ?>
 <div class="page-guide" data-guide-key="dashboard">
   <button type="button" class="guide-close" title="7 天内不再显示">✕</button>
-  <b>欢迎使用一二三后台</b> —— 新站快速上手 5 步：
+  <b>欢迎使用 <?= CMS_SHORT ?> 后台</b> —— 新站快速上手 5 步：
   <ol>
     <li>改掉默认密码：<a href="/admin/users">用户与角色</a> → 编辑 admin → 设置新密码；顺手看看<a href="/admin/users/roles">角色权限</a></li>
     <li>完善站点信息：<a href="/admin/settings">系统设置</a> → 站点名称/联系方式/备案号，选一套喜欢的主题风格</li>

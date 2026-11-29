@@ -27,7 +27,7 @@ $week = ['日', '一', '二', '三', '四', '五', '六'][(int)date('w', strtoti
       <?php foreach ($slots['slots'] as $s): ?>
       <?php $items = $bySlot[$s['start']] ?? []; ?>
       <tr>
-        <td><b><?= e(BookingSlots::label($s['start'], $s['end'])) ?></b></td>
+        <td><b><?= e(\app\Services\BookingSlots::label($s['start'], $s['end'])) ?></b></td>
         <td>
           <?php if (!$items): ?><span class="muted">—</span><?php endif; ?>
           <?php foreach ($items as $b): ?>

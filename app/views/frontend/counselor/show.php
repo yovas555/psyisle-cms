@@ -1,5 +1,6 @@
 <?php
 /** 咨询师详情 */
+$schemaList = array_values(array_filter([$personSchema ?? null, $breadcrumbSchema ?? null]));
 $hasText = static function ($value): bool {
     return trim(preg_replace('/[\s\x{00a0}]+/u', '', (string)strip_tags((string)$value))) !== '';
 };
@@ -148,8 +149,9 @@ $feeText = \app\Services\BookingPricing::formatRange($priceRange['from'] ?? null
       <div class="boundary-grid">
         <div>
           <h3>知情与隐私</h3>
-          <p>预约提交前需阅读并同意《咨询知情同意书》和《隐私政策》；未成年人预约须取得监护人知情同意。</p>
+          <p>预约提交前需阅读并同意《咨询知情同意书》《咨询服务协议》和《隐私政策》；未成年人预约须取得监护人知情同意。</p>
           <a class="text-link" href="<?= url('/p/consent') ?>" target="_blank" rel="noopener">阅读知情同意书</a>
+          <a class="text-link" href="<?= url('/p/agreement') ?>" target="_blank" rel="noopener">阅读咨询服务协议</a>
         </div>
         <div>
           <h3>改期与取消</h3>
@@ -167,7 +169,7 @@ $feeText = \app\Services\BookingPricing::formatRange($priceRange['from'] ?? null
     <section class="cp-section availability-section" id="availability">
       <div class="cp-section-head">
         <h2>未来两周可约日历</h2>
-        <p>点击可约时段直接进入预约确认，灰色时段已被预约。</p>
+        <p>先点可约时间，再依次选择咨询项目、咨询方式与门店，最后按所选支付。</p>
       </div>
       <?php if (!empty($calendar)): ?>
       <?php if (!empty($calendar[0]['leave'])): ?>
@@ -183,30 +185,31 @@ $feeText = \app\Services\BookingPricing::formatRange($priceRange['from'] ?? null
           <?php elseif ($day['leave']): ?>
             <span class="chip">请假</span>
           <?php else: ?>
-            <?php foreach ($day['slots'] as $t): ?>
-              <?php
-                $slotServiceName = (string)($t['service_name'] ?? '项目待定');
-                $slotPriceText = (string)($t['price_text'] ?? \app\Services\BookingPricing::formatCents($t['price_cents'] ?? null));
-                $slotChipText = $t['label'] . ' · ' . $slotServiceName . ' · ' . $slotPriceText;
-                $slotMethod = '';
-                if (($t['service_mode'] ?? 'all') === 'offline') {
-                    $slotMethod = '面对面';
-                } elseif (($t['service_mode'] ?? 'all') === 'online') {
-                    foreach (['视频', '电话'] as $onlineMethod) {
-                        if (in_array($onlineMethod, $serviceModes ?: \app\Services\CounselorProfile::MODES, true)) {
-                            $slotMethod = $onlineMethod;
-                            break;
-                        }
-                    }
-                }
-              ?>
-              <?php if ($t['available']): ?>
-              <a class="chip chip-link" style="max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-align:left" href="<?= e(url('/booking/confirm?counselor=' . (int)$c['id'] . '&date=' . $day['ymd'] . '&start=' . urlencode($t['start']) . '&service=' . (int)($t['service_id'] ?? 0) . ($slotMethod !== '' ? '&method=' . urlencode($slotMethod) : ''))) ?>" title="预约：<?= e($slotChipText) ?>"><?= e($slotChipText) ?></a>
+            <?php
+              $timeGroups = [];
+              foreach ($day['slots'] as $t): $startKey = (string)($t['start'] ?? '');
+                  if ($startKey === '') continue;
+                  if (!isset($timeGroups[$startKey])) {
+                      $timeGroups[$startKey] = ['label' => (string)($t['label'] ?? $startKey), 'available' => 0, 'services' => []];
+                  }
+                  if (!empty($t['available'])) {
+                      $timeGroups[$startKey]['available']++;
+                      $serviceName = (string)($t['service_name'] ?? '');
+                      if ($serviceName !== '' && $serviceName !== '通用咨询' && !in_array($serviceName, $timeGroups[$startKey]['services'], true)) {
+                          $timeGroups[$startKey]['services'][] = $serviceName;
+                      }
+                  }
+              endforeach;
+            ?>
+            <?php foreach ($timeGroups as $startKey => $g): ?>
+              <?php $timeHref = url('/booking?counselor=' . (int)$c['id'] . '&date=' . $day['ymd'] . '&start=' . urlencode($startKey)); ?>
+              <?php if ($g['available'] > 0): ?>
+              <a class="chip chip-link" style="max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-align:left" href="<?= e($timeHref) ?>" title="预约 <?= e($g['label']) ?>，再依次选择项目、方式与门店"><?= e($g['label']) ?><?php if (count($g['services']) > 1): ?> · <?= count($g['services']) ?> 个项目可约<?php endif; ?></a>
               <?php else: ?>
-              <span class="chip is-taken" style="max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-align:left" title="该时段已被约：<?= e($slotChipText) ?>"><?= e($slotChipText) ?></span>
+              <span class="chip is-taken" style="max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-align:left" title="该时段已被约：<?= e($g['label']) ?>"><?= e($g['label']) ?></span>
               <?php endif; ?>
             <?php endforeach; ?>
-            <?php if (!$day['slots']): ?><span class="muted">无可约</span><?php endif; ?>
+            <?php if (!$timeGroups): ?><span class="muted">无可约</span><?php endif; ?>
           <?php endif; ?>
         </div>
         <?php endforeach; ?>
@@ -244,10 +247,11 @@ $feeText = \app\Services\BookingPricing::formatRange($priceRange['from'] ?? null
     <section class="detail-cta">
       <div>
         <h2>准备好开始了吗？</h2>
-        <p>可以先选择具体时段，也可以提交预约申请，由机构协助安排。</p>
+        <p>可以直接选择可约时段并支付，也可以提交预约申请，由机构协助安排。</p>
       </div>
       <div class="detail-cta-actions">
-        <a class="btn btn-primary btn-lg" href="<?= e($bookingUrl) ?>">提交预约申请</a>
+        <a class="btn btn-primary btn-lg" href="<?= e($bookingUrl) ?>">选择可约时段</a>
+        <a class="btn btn-ghost btn-lg" href="<?= e(url('/booking/apply?counselor=' . (int)$c['id'])) ?>">提交预约申请</a>
         <a class="btn btn-ghost btn-lg" href="<?= url('/message') ?>">先问问机构</a>
       </div>
     </section>

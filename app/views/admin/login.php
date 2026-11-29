@@ -6,12 +6,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
 <meta http-equiv="X-Robots-Tag" content="noindex, nofollow">
-<title>登录 - 一二三后台</title>
+<title>登录 - <?= CMS_SHORT ?> 后台</title>
+<link rel="icon" type="image/svg+xml" href="/assets/img/psyisle-mark.svg">
+<link rel="alternate icon" type="image/png" href="/assets/img/favicon.png">
 <link rel="stylesheet" href="<?= asset('css/admin.css') ?>">
 </head>
 <body class="admin login-page">
 <div class="login-box">
-  <div class="login-brand"><span class="brand-mark">屿</span> <?= CMS_SHORT ?><small style="display:block;font-size:11px;color:#94a3b8;font-weight:400;letter-spacing:0">心理咨询网站系统</small></div>
+  <div class="login-brand"><img class="brand-logo" src="/assets/img/psyisle-mark.svg" alt="PsyIsle"> <?= CMS_SHORT ?><small style="display:block;font-size:11px;color:#94a3b8;font-weight:400;letter-spacing:0">心理咨询网站系统</small></div>
   <?php if ($error): ?><div class="alert alert-error"><?= e($error) ?></div><?php endif; ?>
   <?php $demoCred = (string)setting('site.demo_credentials', ''); if ($demoCred !== ''): ?>
   <div class="alert alert-info" style="font-size:12px;padding:8px 12px;margin-bottom:10px">🎭 演示账号：<code><?= e($demoCred) ?></code>（只读模式，不可修改数据）</div>

@@ -234,6 +234,20 @@ class DistributeService
     {
         if (!in_array($kind, ['core', 'plugin'], true)) return [false, 'kind 非法'];
         if ($kind === 'core' && !preg_match('/^\d+\.\d+\.\d+$/', $version)) return [false, '核心版本号非法'];
+        // 登记即校验实际包：此前只信调用方给的元数据，把 build-release.php 的完整发行包
+        // （package_type=release）当成升级包登记过一次，客户站要到升级 preflight 才 409
+        [$pm, $pe] = ReleasePackage::inspect(ROOT . '/storage/releases/' . $file);
+        if (!$pm) return [false, '包校验失败：' . $pe];
+        $wantType = $kind === 'core' ? 'upgrade' : 'plugin';
+        if ((string)($pm['kind'] ?? '') !== $kind) return [false, '包实际类型与登记 kind 不符：' . (string)($pm['kind'] ?? '?')];
+        if ((string)($pm['package_type'] ?? '') !== $wantType) {
+            return [false, $kind === 'core'
+                ? '核心包 package_type=' . (string)($pm['package_type'] ?? '?') . '，须由 tools/make-upgrade-package.php 构建（package_type=upgrade）'
+                : '插件包 package_type=' . (string)($pm['package_type'] ?? '?') . '，须由 tools/build-plugin.php 构建'];
+        }
+        if ((string)($pm['version'] ?? '') !== $version) return [false, '包内版本与登记版本不符：' . (string)($pm['version'] ?? '?')];
+        if ((string)($pm['slug'] ?? '') !== ($kind === 'core' ? '' : $slug)) return [false, '包内 slug 与登记不符：' . (string)($pm['slug'] ?? '?')];
+        if (!hash_equals((string)($pm['md5'] ?? ''), $md5) || (int)($pm['size'] ?? 0) !== $size) return [false, '登记 md5/size 与实际包不符'];
         // slug 用 NULL 安全等值比较（核心包 slug=NULL，`slug=NULL` 永不匹配会导致同版本重登记插重复行）
         $exists = Database::fetch("SELECT id FROM upgrade_packages WHERE kind=? AND slug<=>? AND version=?", [$kind, $slug ?: null, $version]);
         $row = [

@@ -278,6 +278,14 @@ class PluginManager
     }
 
     /** 后台插件页分发：统一套入后台框架（侧栏+样式），插件只输出内容片段 */
+    /** 后台插件子页 → 静态方法名（连字符转驼峰，统一 admin 前缀） */
+    public static function adminSubpageMethod(string $path): string
+    {
+        $seg = trim($path, '/');
+        if ($seg === '' || !preg_match('/^[a-z0-9\-]+$/', $seg)) return '';
+        return 'admin' . ucfirst((string)preg_replace_callback('/-([a-z])/', fn($x) => strtoupper($x[1]), $seg));
+    }
+
     public static function adminPage(string $slug, Request $req, string $path = ''): void
     {
         $meta = self::get($slug);
@@ -296,8 +304,10 @@ class PluginManager
         ob_start();
         try {
             if ($path !== '' && $class) {
-                $m = 'admin_' . preg_replace('/[^a-z0-9_]/', '', str_replace('-', '_', $path));
-                if (method_exists($class, $m)) {
+                // v2.43.0 修复：子页动作名此前按 `admin_下划线` 查找，而插件一律按驼峰定义（adminResendDeliver），
+                // 导致 GET 子页链接全部落到「插件页面不存在」——转换规则与 Admin\Plugin@pluginAction 对齐
+                $m = self::adminSubpageMethod($path);
+                if ($m !== '' && is_callable([$class, $m])) {
                     $class::$m($req);
                 } else {
                     echo '<div class="panel"><p class="muted">插件页面不存在。</p></div>';

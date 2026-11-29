@@ -18,15 +18,17 @@ if ($baseSeg === 'counselors') {
     $slotServiceIdSelect = in_array('service_id', $slotColumns, true) ? 'service_id' : '0 AS service_id';
     if ($isEdit) {
         $slotRows = app\Core\Database::fetchAll(
-            "SELECT id, weekday, start_time, end_time, slot_minutes, service_mode, store_id, {$slotServiceIdSelect}
+            "SELECT id, weekday, start_time, end_time, slot_minutes, service_mode, store_id, {$slotServiceIdSelect}, price_cents
              FROM counselor_slots WHERE counselor_id=? ORDER BY weekday, start_time, id",
             [$slotCounselorId]
         );
     }
     $associationColumns = array_column(app\Core\Database::fetchAll('SHOW COLUMNS FROM counselor_services'), 'Field');
     $associationPriceSelect = in_array('price_cents', $associationColumns, true) ? 'COALESCE(cs.price_cents, 0)' : '0';
+    $onlinePriceSelect = in_array('online_price_cents', $associationColumns, true) ? 'COALESCE(cs.online_price_cents, 0)' : '0';
+    $offlinePriceSelect = in_array('offline_price_cents', $associationColumns, true) ? 'COALESCE(cs.offline_price_cents, 0)' : '0';
     $slotServices = app\Core\Database::fetchAll(
-        "SELECT s.id, s.name, {$associationPriceSelect} AS price_cents, s.price_from, s.price_to
+        "SELECT s.id, s.name, {$associationPriceSelect} AS price_cents, {$onlinePriceSelect} AS online_price_cents, {$offlinePriceSelect} AS offline_price_cents, s.price_from, s.price_to
          FROM services s LEFT JOIN counselor_services cs ON cs.service_id=s.id AND cs.counselor_id=?
          WHERE s.status=1 ORDER BY s.sort, s.id",
         [$slotCounselorId]
@@ -37,6 +39,33 @@ if ($baseSeg === 'counselors') {
         }
     } catch (\Throwable $slotStoreError) {
         $storeNames = [];
+    }
+    $pricingServices = $slotServices;
+    $pricingStores = $storeNames;
+    $pricingStoreIds = [];
+    $pricingDefaultStore = (int)($row['store_id'] ?? 0);
+    $pricingStorePrices = [];
+    $pricingServicePrices = [];
+    $pricingRules = [];
+    $pricingCalendar = [];
+    if ($isEdit) {
+        $pricingStoreIds = array_map('intval', array_column(\app\Core\Database::fetchAll('SELECT store_id FROM counselor_stores WHERE counselor_id=?', [(int)$row['id']]), 'store_id'));
+        if ($pricingDefaultStore > 0 && !in_array($pricingDefaultStore, $pricingStoreIds, true)) $pricingStoreIds[] = $pricingDefaultStore;
+        foreach ($pricingServices as $service) {
+            $sid = (int)$service['id'];
+            $pricingServicePrices[$sid] = [
+                'default' => (int)$service['price_cents'],
+                'online' => (int)$service['online_price_cents'],
+                'offline' => (int)$service['offline_price_cents'],
+            ];
+        }
+        foreach (\app\Core\Database::fetchAll('SELECT store_id,service_id,price_cents FROM counselor_store_services WHERE counselor_id=?', [(int)$row['id']]) as $price) {
+            $pricingStorePrices[(int)$price['store_id']][(int)$price['service_id']] = (int)$price['price_cents'];
+        }
+        $pricingRules = \app\Core\Database::fetchAll('SELECT * FROM booking_price_rules WHERE counselor_id=? ORDER BY purpose, priority DESC, id DESC', [(int)$row['id']]);
+        foreach (\app\Core\Database::fetchAll('SELECT date,day_class,name FROM booking_calendar_days ORDER BY date DESC LIMIT 100') as $day) {
+            $pricingCalendar[(string)$day['date']] = $day;
+        }
     }
 }
 ?>
@@ -84,14 +113,10 @@ if ($baseSeg === 'counselors') {
       <legend class="label"><?= e($label) ?></legend>
       <div class="chip-row">
         <?php foreach ($serviceOptions as $service): ?>
-        <?php $servicePriceCents = (int)($servicePriceMap[(int)$service['id']] ?? 0); ?>
-        <div class="mode-option">
-          <label><input type="checkbox" name="<?= e($name) ?>[]" value="<?= (int)$service['id'] ?>" <?= in_array((int)$service['id'], $selectedServiceIds, true) ? 'checked' : '' ?>><?= e($service['name']) ?><?= $service['status'] ? '' : '（已停用）' ?></label>
-          <label style="display:flex;gap:6px;align-items:center;margin-top:4px"><span class="muted">本咨询师价</span><input type="number" name="service_prices[<?= (int)$service['id'] ?>]" value="<?= $servicePriceCents > 0 ? e(number_format($servicePriceCents / 100, 2, '.', '')) : '' ?>" min="0" step="0.01" style="width:100px" aria-label="<?= e($service['name']) ?>本咨询师价格"></label>
-        </div>
+        <label class="mode-option"><input type="checkbox" name="<?= e($name) ?>[]" value="<?= (int)$service['id'] ?>" <?= in_array((int)$service['id'], $selectedServiceIds, true) ? 'checked' : '' ?>><?= e($service['name']) ?><?= $service['status'] ? '' : '（已停用）' ?></label>
         <?php endforeach; ?>
       </div>
-      <span class="hint">项目价格留空时使用全站服务价；填写后仅对该咨询师生效。项目专属分时价仍优先。</span>
+      <span class="hint">勾选后可在下方设置默认价、线上价、线下价和动态价；未勾选的项目不会出现在预约选项中。</span>
       <?php if (!empty($attrs['hint'])): ?><span class="hint"><?= e($attrs['hint']) ?></span><?php endif; ?>
     </fieldset>
     <?php elseif ($type === 'mode_multi'): ?>
@@ -128,6 +153,17 @@ if ($baseSeg === 'counselors') {
         <option value="draft" <?= $val === 'draft' ? 'selected' : '' ?>>草稿</option>
         <option value="published" <?= $val === 'published' ? 'selected' : '' ?>>发布</option>
       </select>
+    </label>
+    <?php elseif ($type === 'store_select'): ?>
+    <label class="field">
+      <span class="label"><?= e($label) ?></span>
+      <select name="<?= e($name) ?>">
+        <option value="">未指定</option>
+        <?php foreach (($storeNames ?? []) as $storeOptionId => $storeOptionName): ?>
+        <option value="<?= (int)$storeOptionId ?>" <?= (int)$val === (int)$storeOptionId ? 'selected' : '' ?>><?= e($storeOptionName) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <?php if (!empty($attrs['hint'])): ?><span class="hint"><?= e($attrs['hint']) ?></span><?php endif; ?>
     </label>
     <?php elseif ($type === 'user_select'): ?>
     <?php /* v2.20.2 咨询师工作台绑定：users 账号下拉（绑定后该账号登录直进咨询师工作台） */ ?>
@@ -218,6 +254,7 @@ if ($baseSeg === 'counselors') {
   <?php if ($baseSeg === 'counselors'): ?>
   <input type="hidden" name="_counselor_form" value="1">
   <?php require __DIR__ . '/../partials/counselor-slot-editor.php'; ?>
+  <?php require __DIR__ . '/../partials/counselor-pricing-editor.php'; ?>
   <?php endif; ?>
   <?php /* v2.8.0 插件扩展点：stores-pro 注入门店选择等额外字段 */
     $formExtras = \app\Core\Hook::fire('admin.form.extras', ['baseSeg' => $baseSeg, 'row' => $row, 'html' => ''])['html'] ?? '';

@@ -1,5 +1,5 @@
 <?php
-/** 一二三 PsyIsle CMS 安装向导（安装完成后自动落锁） */
+/** PsyIsle CMS 安装向导（安装完成后自动落锁） */
 declare(strict_types=1);
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
@@ -131,7 +131,7 @@ $allOk = !in_array(false, $check, true);
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>安装一二三 PsyIsle CMS</title>
+<title>安装 PsyIsle CMS</title>
 <style>
 *{box-sizing:border-box}body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f1f5f9;color:#1e293b;margin:0;padding:40px 16px}
 .box{max-width:640px;margin:0 auto;background:#fff;border-radius:14px;box-shadow:0 8px 30px rgba(15,23,42,.1);padding:32px}
@@ -152,7 +152,7 @@ h2{font-size:15px;margin:26px 0 4px}
 </head>
 <body>
 <div class="box">
-  <h1>一二三 PsyIsle CMS · 安装向导</h1>
+  <h1>PsyIsle CMS · 安装向导</h1>
   <p class="lead">面向心理咨询机构的商业建站系统 v1.0.0</p>
 
   <?php if ($done): ?>

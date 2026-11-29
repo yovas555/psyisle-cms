@@ -1,4 +1,4 @@
-/* 一二三后台交互 */
+/* PsyIsle 后台交互 */
 (function () {
   'use strict';
 
@@ -435,6 +435,78 @@
     else bindUpload(pick);
   });
 
+  // 已支付预约改期：服务端重新报价并忽略本预约原时段
+  var rescheduleForm = document.getElementById('bookingRescheduleForm');
+  if (rescheduleForm) {
+    var counselorSelect = document.getElementById('rescheduleCounselor');
+    var dateInput = document.getElementById('rescheduleDate');
+    var offerSelect = document.getElementById('rescheduleOffer');
+    var submitBtn = document.getElementById('rescheduleSubmit');
+    var statusText = document.getElementById('rescheduleStatus');
+    var requestSeq = 0;
+
+    function resetOffers(message) {
+      offerSelect.innerHTML = '';
+      var option = document.createElement('option');
+      option.value = '';
+      option.textContent = message;
+      offerSelect.appendChild(option);
+      offerSelect.disabled = true;
+      submitBtn.disabled = true;
+    }
+
+    function loadOffers() {
+      var seq = ++requestSeq;
+      var counselorId = counselorSelect.value;
+      var date = dateInput.value;
+      resetOffers('加载可约时段…');
+      statusText.textContent = '正在查询排班、冲突与会员价格…';
+      statusText.className = 'hint';
+      if (!counselorId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        statusText.textContent = '请选择咨询师和日期。';
+        return;
+      }
+      var query = new URLSearchParams({ counselor_id: counselorId, date: date });
+      fetch('/admin/bookings/' + rescheduleForm.getAttribute('data-booking-id') + '/reschedule-options?' + query.toString(), {
+        credentials: 'same-origin', headers: { 'Accept': 'application/json' }
+      }).then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (seq !== requestSeq) return;
+          if (!data.ok) {
+            resetOffers(data.message || '查询失败');
+            statusText.textContent = data.message || '查询失败，请重试。';
+            statusText.className = 'err-text';
+            return;
+          }
+          var offers = data.offers || [];
+          offerSelect.innerHTML = '';
+          if (!offers.length) {
+            resetOffers(data.closed_note || '该日期暂无可约时段');
+            statusText.textContent = data.closed_note || '该日期暂无可约时段。';
+            return;
+          }
+          offers.forEach(function (offer) {
+            var option = document.createElement('option');
+            option.value = offer.key;
+            option.textContent = offer.label;
+            offerSelect.appendChild(option);
+          });
+          offerSelect.disabled = false;
+          submitBtn.disabled = false;
+          statusText.textContent = '已加载 ' + offers.length + ' 个可约时段；提交时会再次校验价格与冲突。';
+        }).catch(function () {
+          if (seq !== requestSeq) return;
+          resetOffers('查询失败，请重试');
+          statusText.textContent = '网络异常，请重试。';
+          statusText.className = 'err-text';
+        });
+    }
+
+    counselorSelect.addEventListener('change', loadOffers);
+    dateInput.addEventListener('change', loadOffers);
+    loadOffers();
+  }
+
   // 设置页 tab
   document.querySelectorAll('#settingTabs .tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
@@ -576,9 +648,31 @@
         .then(function (d) {
           btn.disabled = false; btn.textContent = '补发短信';
           window.alert(d.message || (d.ok ? '补发成功' : '补发失败'));
-          if (d.ok) window.location.reload();
+          if (d.ok || (d.message || '').indexOf('自动关闭') !== -1) window.location.reload();
         })
         .catch(function () { btn.disabled = false; btn.textContent = '补发短信'; window.alert('网络异常，请重试'); });
+    });
+  });
+  document.querySelectorAll('.js-close-escalation').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (btn.disabled) return;
+      var phoneHandled = btn.getAttribute('data-reason') === 'phone_handled';
+      var note = window.prompt(phoneHandled ? '登记电话沟通结果（可留空）' : '关闭原因（可留空）', '');
+      if (note === null) return;
+      var label = btn.textContent;
+      if (!window.confirm(phoneHandled ? '确认已通过电话处理这条提醒？' : '确认手动关闭这条提醒？')) return;
+      btn.disabled = true; btn.textContent = '提交中…';
+      fetch('/admin/notifications/close-escalation/' + btn.getAttribute('data-id'), {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: '_token=' + encodeURIComponent(CSRF_TOKEN) + '&reason=' + encodeURIComponent(btn.getAttribute('data-reason')) + '&note=' + encodeURIComponent(note)
+      }).then(function (r) { return r.json(); })
+        .then(function (d) {
+          window.alert(d.message || (d.ok ? '已办结' : '操作失败'));
+          if (d.ok) window.location.reload();
+          else { btn.disabled = false; btn.textContent = label; }
+        })
+        .catch(function () { btn.disabled = false; btn.textContent = label; window.alert('网络异常，请重试'); });
     });
   });
   // 清空全部通知

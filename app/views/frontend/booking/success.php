@@ -18,7 +18,7 @@
       </div>
       <?php if ($isMember): ?>
       <p><a class="btn btn-primary" href="<?= url('/plugin/wechat-pay/pay-booking/' . $bid) ?>">立即支付咨询费</a></p>
-      <p class="hint">支付成功后预约自动确认；咨询开始前 30 分钟可在「会员中心 → 我的预约」进入视频咨询室。</p>
+      <p class="hint">支付成功后预约自动确认；咨询开始前 <?= (int)setting('rtc.window_minutes', '15') ?> 分钟可在「会员中心 → 我的预约」进入咨询室。</p>
       <?php else: ?>
       <p class="hint"><a href="<?= url('/member/login') ?>">登录会员</a> 后即可在线支付；非会员可电话联系机构线下办理。</p>
       <?php endif; ?>

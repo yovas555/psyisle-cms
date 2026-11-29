@@ -1,6 +1,6 @@
 <?php
 /**
- * 一二三心理咨询网站系统（PsyIsle）发行包构建（发行方专用，需 PHP CLI + zip）
+ * PsyIsle 心理咨询网站系统发行包构建（发行方专用，需 PHP CLI + zip）
  *
  * 用法：php build-release.php <version> [输出目录]
  * 产出：psyisle-<version>-release.zip
@@ -169,7 +169,7 @@ try {
     }
 
     // 仅内置空凭据模板；绝不读取或打包真实 config/config.php。
-    $configTpl = "<?php\n/** 一二三心理 CMS 主配置（安装向导会改写 db/cron_secret/license_secret） */\nreturn [\n"
+    $configTpl = "<?php\n/** PsyIsle CMS 主配置（安装向导会改写 db/cron_secret/license_secret） */\nreturn [\n"
         . "    'timezone' => 'Asia/Shanghai',\n    'debug' => false,\n"
         . "    'db' => ['host' => '127.0.0.1', 'port' => '3306', 'name' => 'psyisle', 'user' => '', 'pass' => ''],\n"
         . "    'cron_secret' => '',\n"
@@ -203,7 +203,7 @@ try {
         $entries[$tool] = ['sha256' => hash_file('sha256', $toolCopies[$tool])];
     }
     $manifest = [
-        'name' => '一二三心理咨询网站系统',
+        'name' => 'PsyIsle 心理咨询网站系统',
         'package_type' => 'release',
         'version' => $version,
         'min_from' => '1.0.0',

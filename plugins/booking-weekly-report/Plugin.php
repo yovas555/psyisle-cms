@@ -27,7 +27,7 @@ final class Plugin
         $messages = (int)Database::value("SELECT COUNT(*) FROM messages WHERE created_at >= ?", [$from]);
         $chats = (int)Database::value("SELECT COUNT(*) FROM chat_sessions WHERE created_at >= ?", [$from]);
         $regs = (int)Database::value("SELECT COUNT(*) FROM event_registrations WHERE created_at >= ?", [$from]);
-        $site = (string)setting('site.name', '一二三');
+        $site = (string)setting('site.name', CMS_SHORT);
         $email = (string)setting('notify.admin_email', '');
         if ($email === '' || !\app\Core\Mailer::enabled()) {
             return ['skipped' => 'mail not configured'];

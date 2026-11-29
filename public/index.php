@@ -1,5 +1,5 @@
 <?php
-/** 一二三心理咨询网站系统 · 入口 */
+/** PsyIsle 心理咨询网站系统 · 入口 */
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/bootstrap.php';
