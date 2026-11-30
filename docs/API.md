@@ -1,4 +1,4 @@
-# 一二三 PsyIsle CMS JSON API v1（只读）
+# PsyIsle心理咨询网站系统 JSON API v1（只读）
 
 面向微信小程序 / 公众号 / 第三方系统的内容集成层。Bearer Token 鉴权，60 次/分钟限流。
 
